@@ -7,6 +7,7 @@ export const CATEGORIES = [
 ] as const;
 
 export const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
+export const MAX_LISTING_PHOTOS = 3;
 export const ACCEPTED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const MAX_MESSAGE_LENGTH = 2000;
 

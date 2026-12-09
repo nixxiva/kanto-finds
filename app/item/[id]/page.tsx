@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, MapPin } from "lucide-react";
 import { ListedTime } from "@/components/listed-time";
-import { getListing } from "@/lib/server-market";
+import { getListing, getListingPhotoUrls } from "@/lib/server-market";
+import { ListingPhotoGallery } from "@/components/listing-photo-gallery";
 import { formatPrice } from "@/lib/price";
 import { MessageSellerForm } from "./message-seller-form";
 
@@ -12,6 +13,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const listing = await getListing(id);
   if (!listing) notFound();
+  const photos = await getListingPhotoUrls(listing);
 
   return (
     <main id="main-content" className="mx-auto max-w-6xl px-4 pt-3 pb-7 sm:px-8 sm:pt-5 sm:pb-10">
@@ -21,7 +23,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
 
       <article className="mt-3 grid min-w-0 items-start gap-6 text-[#193f31] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-10">
         <div className="overflow-hidden rounded-2xl border border-[#deddd3] bg-[#f2f6f0]">
-          <img src={listing.image_url} alt={listing.title} className="aspect-[4/3] max-h-[620px] w-full object-contain" />
+          <ListingPhotoGallery key={listing.id} urls={photos} title={listing.title} />
         </div>
 
         <div className="grid min-w-0 gap-6">

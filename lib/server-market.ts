@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import {
   CATEGORIES,
   type Listing,
+  MAX_LISTING_PHOTOS,
   MAX_MESSAGE_LENGTH,
   MAX_PHOTO_BYTES,
 } from "@/lib/market";
@@ -71,6 +72,23 @@ export async function getListing(id: string): Promise<Listing | null> {
 
   if (error) throw new Error("Could not load listing.");
   return data;
+}
+
+export async function getListingPhotoUrls(listing: Listing): Promise<string[]> {
+  const cover = listing.image_url;
+  if (!cover.includes(`/${PHOTO_BUCKET}/${listing.id}/`)) return [cover];
+
+  const bucket = supabase().storage.from(PHOTO_BUCKET);
+  const { data, error } = await bucket.list(listing.id, {
+    limit: MAX_LISTING_PHOTOS,
+    sortBy: { column: "name", order: "asc" },
+  });
+  if (error) {
+    console.error("Could not load additional listing photos.");
+    return [cover];
+  }
+  const angles = data.filter((entry) => /^[23]\.(jpg|png|webp)$/.test(entry.name));
+  return [cover, ...angles.map(({ name }) => bucket.getPublicUrl(`${listing.id}/${name}`).data.publicUrl)];
 }
 
 function requiredText(value: unknown, field: string, max: number): string {
@@ -149,19 +167,39 @@ async function readPhoto(value: FormDataEntryValue | null) {
 
 export async function createListing(form: FormData): Promise<string> {
   const fields = parseListing(form);
-  const photo = await readPhoto(form.get("photo"));
+  const files = form.getAll("photo");
+  if (files.length < 1 || files.length > MAX_LISTING_PHOTOS) {
+    throw new MarketInputError("Choose 1 to 3 listing photos.");
+  }
+  const totalBytes = files.reduce((sum, file) => sum + (typeof file === "string" ? 0 : file.size), 0);
+  if (totalBytes > MAX_PHOTO_BYTES) {
+    throw new MarketInputError("The upload exceeds 4 MB. Choose smaller photos.", 413);
+  }
+  const photos = await Promise.all(files.map(readPhoto));
   const client = supabase();
   const bucket = client.storage.from(PHOTO_BUCKET);
   const id = randomUUID();
-  const path = `${id}.${photo.extension}`;
-  const { error: uploadError } = await bucket.upload(path, photo.bytes, {
-    contentType: photo.mime,
-    upsert: false,
-  });
+  const paths = photos.map((photo, index) => photos.length === 1
+    ? `${id}.${photo.extension}`
+    : `${id}/${index + 1}.${photo.extension}`);
 
-  if (uploadError) throw new Error("Could not upload the listing photo.");
+  async function removeUnused(pathsToRemove: string[]) {
+    const { error } = await bucket.remove(pathsToRemove);
+    if (error) console.error("Could not remove unused listing photos.");
+  }
 
-  const { data: image } = bucket.getPublicUrl(path);
+  for (const [index, photo] of photos.entries()) {
+    const { error } = await bucket.upload(paths[index], photo.bytes, {
+      contentType: photo.mime,
+      upsert: false,
+    });
+    if (error) {
+      await removeUnused(paths.slice(0, index + 1));
+      throw new Error("Could not upload the listing photos.");
+    }
+  }
+
+  const { data: image } = bucket.getPublicUrl(paths[0]);
   const { error: insertError } = await client.from("listings").insert({
     ...fields,
     id,
@@ -171,8 +209,7 @@ export async function createListing(form: FormData): Promise<string> {
   if (insertError) {
     // PostgreSQL errors confirm rollback. A network error may hide a successful insert.
     if (/^[A-Z0-9]{5}$/.test(insertError.code)) {
-      const { error: cleanupError } = await bucket.remove([path]);
-      if (cleanupError) console.error("Could not remove an unused listing photo.");
+      await removeUnused(paths);
     }
     throw new Error("Could not save listing.");
   }

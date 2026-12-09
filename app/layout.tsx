@@ -18,7 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </a>
         <header className="border-b border-border bg-card">
           <div className="mx-auto flex min-h-[72px] max-w-7xl items-center justify-between gap-3 px-4 sm:px-8">
-            <Link href="/" className="group flex items-center gap-2.5 rounded-md font-serif text-xl tracking-tight sm:text-2xl">
+            <Link href="/" className="group flex items-center gap-2.5 rounded-md font-serif text-2xl tracking-tight sm:text-3xl">
               <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#e7ebd8] text-primary transition-colors group-hover:bg-[#e4e9c5] sm:size-10">
                 <Store className="size-5" aria-hidden="true" />
               </span>

@@ -1,0 +1,29 @@
+# Kanto Finds
+
+Kanto Finds is a mobile-first marketplace. Visitors can browse items, post a listing, and message a seller without creating an account. The app uses React 19, Next.js 15, Tailwind CSS, shadcn/ui, Supabase Postgres and Storage, and Vercel.
+
+[Open the live marketplace](https://kanto-finds.vercel.app/)
+
+## Try the four assessment flows
+
+1. **Create a listing.** Add a photo, title, description, price, seller email, and category. Select **Publish listing** and refresh the detail page to check that the listing and photo are still there. The seller email appears on the public detail page.
+2. **Browse by category.** Select the category you used. Check that the new listing appears and listings in other categories disappear. Select **All** to return to the full catalog.
+3. **Open a listing.** Open a card and copy its URL into another tab. Check that the page shows the photo, title, price, category, description, and seller email.
+4. **Message the seller.** Use two email addresses you control if you're testing email delivery. Submit a message and look for **Message saved**. If you have access to the Supabase project, check that the `messages` table has a new row for that listing.
+
+Search looks for the text you enter in listing titles and descriptions. You can use category filters at the same time. Upload up to three JPEG, PNG, or WebP photos. The first photo is the cover. Open the detail page to swipe through the gallery or select a thumbnail. The catalog and detail page also show when the listing was posted.
+
+With Brevo configured, the seller receives the buyer's message by email and can reply directly to the buyer. The buyer receives a separate receipt. Supabase stores the message before the app requests email delivery.
+
+## Run locally
+
+1. Install Node.js 22 or later, then run `npm ci` from the repository root.
+2. Create a Supabase project with the Data API enabled. Run [the initial migration](supabase/migrations/001_marketplace.sql) once in the SQL Editor. It creates the listings and messages tables and the listing photos bucket.
+3. Copy [`.env.example`](.env.example) to `.env.local`. Set `SUPABASE_URL` to the project URL and `SUPABASE_SECRET_KEY` to the server secret key. Keep the secret in server environment variables.
+4. Run `npm run dev` and open [the local app](http://localhost:3000/).
+
+To enable email, set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` to your Brevo API key and verified sender address. If you run the app on a different port or domain, set `MARKETPLACE_ORIGIN` to the origin to use in listing links.
+
+## Deploy to Vercel
+
+Set the Supabase variables in the Vercel **Production** environment. Add the Brevo variables to enable email there. Link the local folder to the project with `npx vercel link`, then run `npx vercel --prod`.

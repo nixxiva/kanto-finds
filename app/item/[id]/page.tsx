@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, MapPin } from "lucide-react";
+import { ListedTime } from "@/components/listed-time";
 import { getListing } from "@/lib/server-market";
 import { formatPrice } from "@/lib/price";
 import { MessageSellerForm } from "./message-seller-form";
@@ -30,6 +31,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
               {listing.title}
             </h1>
             <p className="text-2xl font-semibold">{formatPrice(listing.price)}</p>
+            <ListedTime createdAt={listing.created_at} />
             {listing.location && <p className="flex items-start gap-2 text-sm [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{listing.location}</p>}
           </header>
 

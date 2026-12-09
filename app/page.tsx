@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, Grid2X2, MapPin, PackageOpen, Plus, Search } from "lucide-react";
+import { ListedTime } from "@/components/listed-time";
 import { Button } from "@/components/ui/button";
 import { CATEGORIES, type Listing } from "@/lib/market";
 import { formatPrice } from "@/lib/price";
@@ -56,6 +57,7 @@ function ListingCard({ listing }: { listing: Listing }) {
         <div className="space-y-1 p-3 sm:p-4">
           <p className="font-semibold tabular-nums sm:text-lg">{formatPrice(listing.price)}</p>
           <h3 className="line-clamp-2 text-sm break-words sm:text-base">{listing.title}</h3>
+          <ListedTime createdAt={listing.created_at} />
           {listing.location && (
             <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground sm:text-sm">
               <MapPin className="size-3.5 shrink-0" aria-hidden="true" />

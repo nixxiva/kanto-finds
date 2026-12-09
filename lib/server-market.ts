@@ -1,0 +1,212 @@
+import "server-only";
+
+import { randomUUID } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import {
+  CATEGORIES,
+  type Listing,
+  MAX_MESSAGE_LENGTH,
+  MAX_PHOTO_BYTES,
+} from "@/lib/market";
+
+const PHOTO_BUCKET = "listing-images";
+const LISTING_COLUMNS =
+  "id,title,description,price,category,seller_email,image_url,location,created_at,updated_at";
+const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type ListingFields = Pick<
+  Listing,
+  "title" | "description" | "price" | "category" | "seller_email" | "location"
+>;
+
+export class MarketInputError extends Error {
+  constructor(message: string, public readonly status = 400) {
+    super(message);
+  }
+}
+
+function supabase() {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SECRET_KEY;
+
+  if (!url || !key) {
+    throw new Error("Supabase server configuration is missing.");
+  }
+
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
+
+export async function getListings(category?: string): Promise<Listing[]> {
+  const client = supabase();
+  const listings: Listing[] = [];
+  const batchSize = 100;
+
+  for (let offset = 0; ; offset += batchSize) {
+    let query = client.from("listings").select(LISTING_COLUMNS);
+    if (category) query = query.eq("category", category);
+
+    const { data, error } = await query
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + batchSize - 1)
+      .returns<Listing[]>();
+
+    if (error) throw new Error("Could not load listings.");
+    listings.push(...data);
+    if (data.length < batchSize) return listings;
+  }
+}
+
+export async function getListing(id: string): Promise<Listing | null> {
+  if (!UUID.test(id)) return null;
+
+  const { data, error } = await supabase()
+    .from("listings")
+    .select(LISTING_COLUMNS)
+    .eq("id", id)
+    .maybeSingle<Listing>();
+
+  if (error) throw new Error("Could not load listing.");
+  return data;
+}
+
+function requiredText(value: unknown, field: string, max: number): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text || text.length > max || text.includes("\0")) {
+    throw new MarketInputError(`${field} must contain 1 to ${max} characters.`);
+  }
+  return text;
+}
+
+function emailAddress(value: unknown): string {
+  const email = typeof value === "string" ? value.trim() : "";
+  if (email.length > 255 || !EMAIL.test(email) || /[\x00-\x1f\x7f]/.test(email)) {
+    throw new MarketInputError("Enter a valid email address.");
+  }
+  return email;
+}
+
+function parseListing(form: FormData): ListingFields {
+  const title = requiredText(form.get("title"), "Title", 255);
+  const description = requiredText(form.get("description"), "Description", 5000);
+  const category = form.get("category");
+  const amount = form.get("price");
+  const location = form.get("location");
+
+  if (typeof category !== "string" || !CATEGORIES.some((entry) => entry === category)) {
+    throw new MarketInputError("Choose a category.");
+  }
+  if (typeof amount !== "string" || !/^\d{1,8}(?:\.\d{1,2})?$/.test(amount.trim())) {
+    throw new MarketInputError("Enter a valid price with up to two decimal places.");
+  }
+  if (location !== null && (typeof location !== "string" || location.length > 255 || location.includes("\0"))) {
+    throw new MarketInputError("Location must contain at most 255 characters.");
+  }
+
+  return {
+    title,
+    description,
+    price: Number(amount.trim()),
+    category,
+    seller_email: emailAddress(form.get("seller_email")),
+    location: location?.trim() || null,
+  };
+}
+
+const PHOTO_SIGNATURES = [
+  { extension: "jpg", mime: "image/jpeg", prefix: [0xff, 0xd8, 0xff] },
+  { extension: "png", mime: "image/png", prefix: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
+  {
+    extension: "webp",
+    mime: "image/webp",
+    prefix: [0x52, 0x49, 0x46, 0x46],
+    webpTag: [0x57, 0x45, 0x42, 0x50],
+  },
+] as const;
+
+async function readPhoto(value: FormDataEntryValue | null) {
+  if (typeof value !== "object" || !value?.size) {
+    throw new MarketInputError("Choose a listing photo.");
+  }
+  if (value.size > MAX_PHOTO_BYTES) {
+    throw new MarketInputError("Choose a photo no larger than 4 MB.", 413);
+  }
+
+  const bytes = await value.arrayBuffer();
+  const header = new Uint8Array(bytes, 0, Math.min(12, bytes.byteLength));
+  const format = PHOTO_SIGNATURES.find(
+    (candidate) =>
+      candidate.prefix.every((byte, index) => header[index] === byte) &&
+      (!("webpTag" in candidate) || candidate.webpTag.every((byte, index) => header[index + 8] === byte)),
+  );
+
+  if (!format) throw new MarketInputError("Choose a JPEG, PNG, or WebP photo.");
+  return { bytes, extension: format.extension, mime: format.mime };
+}
+
+export async function createListing(form: FormData): Promise<string> {
+  const fields = parseListing(form);
+  const photo = await readPhoto(form.get("photo"));
+  const client = supabase();
+  const bucket = client.storage.from(PHOTO_BUCKET);
+  const id = randomUUID();
+  const path = `${id}.${photo.extension}`;
+  const { error: uploadError } = await bucket.upload(path, photo.bytes, {
+    contentType: photo.mime,
+    upsert: false,
+  });
+
+  if (uploadError) throw new Error("Could not upload the listing photo.");
+
+  const { data: image } = bucket.getPublicUrl(path);
+  const { error: insertError } = await client.from("listings").insert({
+    ...fields,
+    id,
+    image_url: image.publicUrl,
+  } satisfies Partial<Listing>);
+
+  if (insertError) {
+    // PostgreSQL errors confirm rollback. A network error may hide a successful insert.
+    if (/^[A-Z0-9]{5}$/.test(insertError.code)) {
+      const { error: cleanupError } = await bucket.remove([path]);
+      if (cleanupError) console.error("Could not remove an unused listing photo.");
+    }
+    throw new Error("Could not save listing.");
+  }
+
+  return id;
+}
+
+export type SavedListingMessage = {
+  id: string;
+  listing_id: string;
+  buyer_email: string;
+  seller_email: string;
+  message: string;
+  listingTitle: string;
+};
+
+export async function sendListingMessage(id: string, body: unknown): Promise<SavedListingMessage> {
+  if (!body || typeof body !== "object") throw new MarketInputError("Enter your message.");
+  const fields = body as Record<string, unknown>;
+  const buyerEmail = emailAddress(fields.buyer_email);
+  const message = requiredText(fields.message, "Message", MAX_MESSAGE_LENGTH);
+  const listing = await getListing(id);
+
+  if (!listing) throw new MarketInputError("Listing not found.", 404);
+
+  const row = {
+    id: randomUUID(),
+    listing_id: listing.id,
+    buyer_email: buyerEmail,
+    seller_email: listing.seller_email,
+    message,
+  };
+
+  const { error } = await supabase().from("messages").insert(row);
+  if (error) throw new Error("Could not save message.");
+  return { ...row, listingTitle: listing.title };
+}

@@ -13,7 +13,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
   if (!listing) notFound();
 
   return (
-    <main id="main-content" className="mx-auto max-w-6xl px-4 py-7 sm:px-8 sm:py-10">
+    <main id="main-content" className="mx-auto max-w-6xl px-4 pt-3 pb-7 sm:px-8 sm:pt-5 sm:pb-10">
       <Link href="/" className="inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-[#315646] hover:underline">
         <ArrowLeft size={17} aria-hidden="true" /> Back to browse
       </Link>
@@ -26,7 +26,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
         <div className="grid min-w-0 gap-6">
           <header className="grid gap-3">
             <p className="w-fit rounded-full bg-[#e6f0e7] px-3 py-1 text-sm font-semibold [overflow-wrap:anywhere]">{listing.category}</p>
-            <h1 className="text-4xl font-medium tracking-tight [overflow-wrap:anywhere] sm:text-5xl" style={{ fontFamily: "var(--font-display, Georgia)" }}>
+            <h1 className="text-2xl leading-tight font-medium tracking-tight [overflow-wrap:anywhere] sm:text-[1.75rem]" style={{ fontFamily: "var(--font-display, Georgia)" }}>
               {listing.title}
             </h1>
             <p className="text-2xl font-semibold">{formatPrice(listing.price)}</p>

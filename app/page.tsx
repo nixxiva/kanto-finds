@@ -81,8 +81,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
   ) : catalog;
 
   return (
-    <main id="main-content" className="mx-auto max-w-7xl px-4 pt-6 pb-14 sm:px-8 sm:pt-9">
+    <main id="main-content" className="mx-auto max-w-7xl px-4 pt-4 pb-14 sm:px-8 sm:pt-6">
       <h1 className="sr-only">Kanto Finds</h1>
+      <p className="mb-4 text-sm text-muted-foreground sm:text-base">Browse items for sale, post a listing, or message a seller.</p>
       <div className="grid min-w-0 gap-6 lg:grid-cols-[228px_minmax(0,1fr)] lg:items-start lg:gap-8">
         <CategoryLinks active={active} keyword={keyword} />
         <section aria-labelledby="catalog-title" className="min-w-0">

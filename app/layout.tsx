@@ -6,7 +6,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "Kanto Finds", template: "%s | Kanto Finds" },
-  description: "Buy and sell items near you.",
+  description: "Browse items for sale, post a listing, or message a seller.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -159,7 +159,7 @@ export function CreateListingForm() {
           )}
           <div className="grid gap-3 p-4 text-[#193f31] sm:p-5">
             {draft.category && <p className="text-sm font-semibold text-[#4f6254]">{draft.category}</p>}
-            <p className="text-2xl font-semibold [overflow-wrap:anywhere]">{draft.title || "Your title"}</p>
+            <p className="text-lg font-semibold [overflow-wrap:anywhere]">{draft.title || "Your title"}</p>
             <p className="text-lg font-semibold">{draft.price ? formatPrice(Number(draft.price)) : "Price"}</p>
             {draft.location && <p className="flex items-center gap-2 text-sm [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="shrink-0" />{draft.location}</p>}
             {draft.description && <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{draft.description}</p>}

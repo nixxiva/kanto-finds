@@ -63,7 +63,20 @@ export async function startOnboarding() {
   } catch (error) {
     if (error instanceof SellerOnboardingInputError) redirect(`${CONNECT_PAGE}?notice=stripe-review`);
     if (error instanceof Stripe.errors.StripeError) {
-      console.warn("Stripe onboarding request failed.", { type: error.type, code: error.code, status: error.statusCode });
+      const detail = process.env.NODE_ENV === "development"
+        ? error.message
+          .replace(/https?:\/\/[^\s"'<>]+/gi, "[link]")
+          .replace(/\b(?:(?:sk|rk|pk)_(?:test|live)_|whsec_|acct_|cs_|pi_)[a-z0-9_]+/gi, "[Stripe value]")
+          .replace(/[^\s<>"'@]+@[^\s<>"'@]+/g, "[email]")
+          .slice(0, 500)
+        : undefined;
+      console.warn("Stripe onboarding request failed.", {
+        type: error.type,
+        code: error.code,
+        status: error.statusCode,
+        param: error.param,
+        detail,
+      });
     }
     redirect(`${CONNECT_PAGE}?notice=stripe-error`);
   }

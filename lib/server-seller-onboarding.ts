@@ -10,7 +10,7 @@ export const SELLER_SESSION_MAX_AGE_SECONDS = 2 * 60 * 60;
 const TOKEN = /^[0-9a-f]{64}$/;
 const LISTING_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SELLER_COLUMNS = "id,stripe_account_id,payments_ready,created_at";
-const ACCOUNT_RETRY_WINDOW_MS = 23 * 60 * 60 * 1000;
+const ACCOUNT_RETRY_WINDOW_MS = 29 * 24 * 60 * 60 * 1000;
 const STRIPE_REQUEST_OPTIONS = { timeout: 10000, maxNetworkRetries: 1 };
 
 type Seller = {
@@ -143,16 +143,26 @@ export async function createSellerAccountLink(email: string): Promise<string> {
 
   let accountId = seller.stripe_account_id;
   if (!accountId) {
-    // Stripe only retains idempotency keys for a limited time. An unresolved old attempt needs a review.
+    // Accounts v2 replays idempotent requests within 30 days.
     if (Date.now() - new Date(seller.created_at).getTime() >= ACCOUNT_RETRY_WINDOW_MS) {
       throw new SellerOnboardingInputError("An earlier Stripe connection needs review before you can retry.");
     }
-    const account = await stripe.accounts.create({
-      type: "express",
-      email,
-      capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+    const platform = await stripe.accounts.retrieveCurrent({}, STRIPE_REQUEST_OPTIONS);
+    if (!platform.country) throw new Error("Could not determine the Stripe sandbox platform country.");
+
+    const account = await stripe.v2.core.accounts.create({
+      contact_email: email,
+      dashboard: "full",
+      identity: { country: platform.country.toLowerCase() },
+      defaults: {
+        responsibilities: { fees_collector: "stripe", losses_collector: "stripe" },
+      },
+      configuration: {
+        merchant: { capabilities: { card_payments: { requested: true } } },
+      },
       metadata: { kanto_finds_seller_id: seller.id },
-    }, { ...STRIPE_REQUEST_OPTIONS, idempotencyKey: `kanto-finds-seller-${seller.id}` });
+    }, { ...STRIPE_REQUEST_OPTIONS, idempotencyKey: `kanto-finds-seller-v2-${seller.id}` });
+    if (account.livemode) throw new Error("Stripe returned a live connected account.");
 
     const { data: linked, error } = await client
       .from("sellers")
@@ -167,12 +177,17 @@ export async function createSellerAccountLink(email: string): Promise<string> {
     accountId = linkedAccountId;
   }
 
-  const link = await stripe.accountLinks.create({
+  const link = await stripe.v2.core.accountLinks.create({
     account: accountId,
-    type: "account_onboarding",
-    return_url: new URL("/sell/connect?stripe=return", origin).href,
-    refresh_url: new URL("/sell/connect?stripe=refresh", origin).href,
+    use_case: {
+      type: "account_onboarding",
+      account_onboarding: {
+        return_url: new URL("/sell/connect?stripe=return", origin).href,
+        refresh_url: new URL("/sell/connect?stripe=refresh", origin).href,
+      },
+    },
   }, STRIPE_REQUEST_OPTIONS);
+  if (link.livemode) throw new Error("Stripe returned a live onboarding link.");
   return link.url;
 }
 
@@ -181,9 +196,14 @@ export async function refreshSellerStripeReadiness(email: string): Promise<void>
   const seller = await getSeller(client, email);
   if (!seller?.stripe_account_id) return;
 
-  const account = await getStripe().accounts.retrieve(seller.stripe_account_id, {}, STRIPE_REQUEST_OPTIONS);
-  const ready = account.charges_enabled === true && account.payouts_enabled === true &&
-    account.capabilities?.card_payments === "active";
+  const account = await getStripe().v2.core.accounts.retrieve(
+    seller.stripe_account_id,
+    { include: ["configuration.merchant"] },
+    STRIPE_REQUEST_OPTIONS,
+  );
+  const capabilities = account.configuration?.merchant?.capabilities;
+  const ready = account.livemode === false && capabilities?.card_payments?.status === "active" &&
+    capabilities.stripe_balance?.payouts?.status === "active";
   const { error } = await client.from("sellers")
     .update({ payments_ready: ready })
     .eq("id", seller.id)

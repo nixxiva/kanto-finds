@@ -1,19 +1,31 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { ArrowLeft, MapPin } from "lucide-react";
 import { ListedTime } from "@/components/listed-time";
 import { getListing, getListingPhotoUrls } from "@/lib/server-market";
 import { ListingPhotoGallery } from "@/components/listing-photo-gallery";
 import { formatPrice } from "@/lib/price";
+import { BUYER_CHECKOUT_COOKIE } from "@/lib/checkout-session";
+import { getListingCheckoutState } from "@/lib/server-checkout";
+import { CheckoutControls } from "./checkout-controls";
 import { MessageSellerForm } from "./message-seller-form";
 
 export const dynamic = "force-dynamic";
 
-export default async function ListingPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ListingPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ checkout?: string | string[] }>;
+}) {
   const { id } = await params;
   const listing = await getListing(id);
   if (!listing) notFound();
-  const photos = await getListingPhotoUrls(listing);
+  const buyerToken = (await cookies()).get(BUYER_CHECKOUT_COOKIE)?.value;
+  const [photos, checkoutState, { checkout }] = await Promise.all([
+    getListingPhotoUrls(listing),
+    getListingCheckoutState(listing.id, buyerToken),
+    searchParams,
+  ]);
 
   return (
     <main id="main-content" className="mx-auto max-w-6xl px-4 pt-3 pb-7 sm:px-8 sm:pt-5 sm:pb-10">
@@ -33,6 +45,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
               {listing.title}
             </h1>
             <p className="text-2xl font-semibold">{formatPrice(listing.price)}</p>
+            <CheckoutControls listingId={listing.id} state={checkoutState} notice={checkout} />
             <ListedTime createdAt={listing.created_at} />
             {listing.location && <p className="flex items-start gap-2 text-sm [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{listing.location}</p>}
           </header>

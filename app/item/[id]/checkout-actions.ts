@@ -1,0 +1,69 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import Stripe from "stripe";
+import { BUYER_CHECKOUT_COOKIE, CHECKOUT_ID_PATTERN } from "@/lib/checkout-session";
+import {
+  cancelListingCheckout,
+  checkListingCheckoutAvailability,
+  CheckoutInputError,
+  startListingCheckout,
+} from "@/lib/server-checkout";
+
+function idFromForm(form: FormData, field: string) {
+  const id = form.get(field);
+  if (typeof id !== "string" || !CHECKOUT_ID_PATTERN.test(id)) redirect("/");
+  return id;
+}
+
+function checkoutError(operation: string, error: unknown) {
+  if (error instanceof CheckoutInputError) return error.code;
+  if (error instanceof Stripe.errors.StripeError) {
+    console.error("Stripe checkout request failed.", {
+      operation, type: error.type, code: error.code, status: error.statusCode, requestId: error.requestId,
+    });
+  } else {
+    console.error("Marketplace checkout operation failed.", { operation });
+  }
+  return "try-again";
+}
+
+export async function buyListing(form: FormData) {
+  const id = idFromForm(form, "listing");
+  const orderId = form.has("order") ? idFromForm(form, "order") : undefined;
+  const buyer = (await cookies()).get(BUYER_CHECKOUT_COOKIE)?.value;
+  if (!buyer) redirect(`/item/${id}?checkout=retry-browser`);
+
+  let url: string;
+  try {
+    url = await startListingCheckout(id, buyer, orderId);
+  } catch (error) {
+    redirect(`/item/${id}?checkout=${checkoutError("start", error)}`);
+  }
+  redirect(url);
+}
+
+export async function cancelCheckout(form: FormData) {
+  const id = idFromForm(form, "listing");
+  const orderId = idFromForm(form, "order");
+  const buyer = (await cookies()).get(BUYER_CHECKOUT_COOKIE)?.value;
+  if (!buyer) redirect(`/item/${id}?checkout=owner-only`);
+
+  try {
+    await cancelListingCheckout(id, buyer, orderId);
+  } catch (error) {
+    redirect(`/item/${id}?checkout=${checkoutError("cancel", error)}`);
+  }
+  redirect(`/item/${id}?checkout=released`);
+}
+
+export async function checkCheckoutAvailability(form: FormData) {
+  const id = idFromForm(form, "listing");
+  try {
+    await checkListingCheckoutAvailability(id);
+  } catch (error) {
+    redirect(`/item/${id}?checkout=${checkoutError("check availability", error)}`);
+  }
+  redirect(`/item/${id}`);
+}

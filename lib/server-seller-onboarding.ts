@@ -1,0 +1,209 @@
+import "server-only";
+
+import { createHash, randomBytes } from "node:crypto";
+import { emailAddress, supabase } from "@/lib/server-market";
+import { getBrevoSender, getMarketplaceOrigin, sendBrevoEmail } from "@/lib/server-notifications";
+import { getStripe } from "@/lib/server-stripe";
+
+export const SELLER_SESSION_MAX_AGE_SECONDS = 2 * 60 * 60;
+
+const TOKEN = /^[0-9a-f]{64}$/;
+const LISTING_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const SELLER_COLUMNS = "id,stripe_account_id,payments_ready,created_at";
+const ACCOUNT_RETRY_WINDOW_MS = 23 * 60 * 60 * 1000;
+const STRIPE_REQUEST_OPTIONS = { timeout: 10000, maxNetworkRetries: 1 };
+
+type Seller = {
+  id: string;
+  stripe_account_id: string | null;
+  payments_ready: boolean;
+  created_at: string;
+};
+
+type ClaimListing = {
+  id: string;
+  title: string;
+  payment_status: string;
+  payment_seller_id: string | null;
+};
+
+type SellerReadiness = "unconnected" | "incomplete" | "ready";
+
+export class SellerOnboardingInputError extends Error {}
+
+function tokenDigest(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function onboardingOrigin() {
+  const url = getMarketplaceOrigin();
+  const localHttp = url?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!url || url.username || url.password || (url.protocol !== "https:" && !localHttp)) {
+    throw new Error("Stripe Connect requires a valid marketplace origin.");
+  }
+  return url.origin;
+}
+
+export async function requestSellerVerification(email: string): Promise<void> {
+  const normalizedEmail = emailAddress(email).toLowerCase();
+  const origin = onboardingOrigin();
+  const sender = getBrevoSender();
+  if (!sender) throw new Error("Seller verification email configuration is missing.");
+
+  const token = randomBytes(32).toString("hex");
+  const { data: issued, error } = await supabase().rpc("issue_seller_email_claim", {
+    p_normalized_email: normalizedEmail,
+    p_token_digest: tokenDigest(token),
+  });
+  if (error) throw new Error("Could not issue a seller verification link.");
+  if (issued !== true) return;
+
+  const link = new URL("/sell/connect/verify", origin);
+  link.searchParams.set("token", token);
+  try {
+    const response = await sendBrevoEmail(sender, {
+      email: normalizedEmail,
+      subject: "Verify your seller email on Kanto Finds",
+      text: `Open this link to confirm that you own the seller email address:\n\n${link.href}\n\nThe link expires in 15 minutes. If you did not request it, you can ignore this email.`,
+    });
+    if (!response.ok) console.warn(`Brevo rejected the seller verification email (HTTP ${response.status}).`);
+  } catch {
+    console.warn("The seller verification email request could not be completed.");
+  }
+}
+
+export async function verifySellerToken(token: string): Promise<string | null> {
+  if (!TOKEN.test(token)) return null;
+
+  const sessionToken = randomBytes(32).toString("hex");
+  const { data, error } = await supabase().rpc("consume_seller_email_claim", {
+    p_token_digest: tokenDigest(token),
+    p_session_digest: tokenDigest(sessionToken),
+  });
+  if (error) throw new Error("Could not verify this seller email.");
+  return typeof data === "string" && data ? sessionToken : null;
+}
+
+export async function getVerifiedSellerEmail(sessionToken?: string): Promise<string | null> {
+  if (!sessionToken || !TOKEN.test(sessionToken)) return null;
+
+  const { data, error } = await supabase()
+    .from("seller_email_claims")
+    .select("normalized_email")
+    .eq("session_digest", tokenDigest(sessionToken))
+    .gt("session_expires_at", new Date().toISOString())
+    .maybeSingle<{ normalized_email: string }>();
+  if (error) throw new Error("Could not check this seller session.");
+  return data?.normalized_email ?? null;
+}
+
+async function getSeller(client: ReturnType<typeof supabase>, email: string) {
+  const { data, error } = await client
+    .from("sellers")
+    .select(SELLER_COLUMNS)
+    .eq("normalized_email", email)
+    .maybeSingle<Seller>();
+  if (error) throw new Error("Could not load the seller's Stripe account.");
+  return data;
+}
+
+export async function getSellerOnboardingView(email: string): Promise<{
+  readiness: SellerReadiness;
+  listings: { id: string; title: string; payment_status: string; payment_enabled: boolean }[];
+}> {
+  const client = supabase();
+  const [seller, result] = await Promise.all([
+    getSeller(client, email),
+    client.rpc("list_seller_payment_listings", { p_normalized_email: email }).returns<ClaimListing[]>(),
+  ]);
+  if (result.error || !Array.isArray(result.data)) throw new Error("Could not load listings for this verified email.");
+
+  return {
+    readiness: !seller?.stripe_account_id ? "unconnected" : seller.payments_ready ? "ready" : "incomplete",
+    listings: result.data.map(({ id, title, payment_status, payment_seller_id }) => ({
+      id,
+      title,
+      payment_status,
+      payment_enabled: Boolean(seller?.payments_ready && seller.id === payment_seller_id),
+    })),
+  };
+}
+
+export async function createSellerAccountLink(email: string): Promise<string> {
+  const origin = onboardingOrigin();
+  const stripe = getStripe();
+  const client = supabase();
+  let seller = await getSeller(client, email);
+  if (!seller) {
+    const { error } = await client.from("sellers").insert({ normalized_email: email });
+    if (error && error.code !== "23505") throw new Error("Could not save this seller account.");
+    seller = await getSeller(client, email);
+    if (!seller) throw new Error("Could not find the saved seller account.");
+  }
+
+  let accountId = seller.stripe_account_id;
+  if (!accountId) {
+    // Stripe only retains idempotency keys for a limited time. An unresolved old attempt needs a review.
+    if (Date.now() - new Date(seller.created_at).getTime() >= ACCOUNT_RETRY_WINDOW_MS) {
+      throw new SellerOnboardingInputError("An earlier Stripe connection needs review before you can retry.");
+    }
+    const account = await stripe.accounts.create({
+      type: "express",
+      email,
+      capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+      metadata: { kanto_finds_seller_id: seller.id },
+    }, { ...STRIPE_REQUEST_OPTIONS, idempotencyKey: `kanto-finds-seller-${seller.id}` });
+
+    const { data: linked, error } = await client
+      .from("sellers")
+      .update({ stripe_account_id: account.id })
+      .eq("id", seller.id)
+      .is("stripe_account_id", null)
+      .select("stripe_account_id")
+      .maybeSingle<{ stripe_account_id: string }>();
+    if (error) throw new Error("Could not save the Stripe account connection.");
+    const linkedAccountId = linked?.stripe_account_id ?? (await getSeller(client, email))?.stripe_account_id;
+    if (linkedAccountId !== account.id) throw new Error("Could not confirm the saved Stripe account connection.");
+    accountId = linkedAccountId;
+  }
+
+  const link = await stripe.accountLinks.create({
+    account: accountId,
+    type: "account_onboarding",
+    return_url: new URL("/sell/connect?stripe=return", origin).href,
+    refresh_url: new URL("/sell/connect?stripe=refresh", origin).href,
+  }, STRIPE_REQUEST_OPTIONS);
+  return link.url;
+}
+
+export async function refreshSellerStripeReadiness(email: string): Promise<void> {
+  const client = supabase();
+  const seller = await getSeller(client, email);
+  if (!seller?.stripe_account_id) return;
+
+  const account = await getStripe().accounts.retrieve(seller.stripe_account_id, {}, STRIPE_REQUEST_OPTIONS);
+  const ready = account.charges_enabled === true && account.payouts_enabled === true &&
+    account.capabilities?.card_payments === "active";
+  const { error } = await client.from("sellers")
+    .update({ payments_ready: ready })
+    .eq("id", seller.id)
+    .eq("stripe_account_id", seller.stripe_account_id);
+  if (error) throw new Error("Could not save this account's Stripe status.");
+}
+
+export async function enableVerifiedSellerListings(email: string, ids: string[]): Promise<number> {
+  if (ids.length < 1 || ids.length > 20 || ids.some((id) => !LISTING_ID.test(id))) {
+    throw new SellerOnboardingInputError("Select 1 to 20 listings.");
+  }
+
+  const client = supabase();
+  const seller = await getSeller(client, email);
+  if (!seller?.payments_ready) throw new SellerOnboardingInputError("Complete Stripe onboarding before enabling payments.");
+
+  const results = await Promise.all([...new Set(ids)].map((id) => client.rpc("enable_listing_payments", {
+    p_listing_id: id,
+    p_seller_id: seller.id,
+  })));
+  if (results.some(({ error }) => error)) throw new Error("Could not enable payments for every selected listing.");
+  return results.filter(({ data }) => data === true).length;
+}

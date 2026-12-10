@@ -27,7 +27,7 @@ export class MarketInputError extends Error {
   }
 }
 
-function supabase() {
+export function supabase() {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
 
@@ -99,7 +99,7 @@ function requiredText(value: unknown, field: string, max: number): string {
   return text;
 }
 
-function emailAddress(value: unknown): string {
+export function emailAddress(value: unknown): string {
   const email = typeof value === "string" ? value.trim() : "";
   if (email.length > 255 || !EMAIL.test(email) || /[\x00-\x1f\x7f]/.test(email)) {
     throw new MarketInputError("Enter a valid email address.");

@@ -1,0 +1,95 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import Stripe from "stripe";
+import {
+  createSellerAccountLink,
+  enableVerifiedSellerListings,
+  refreshSellerStripeReadiness,
+  requestSellerVerification,
+  SELLER_SESSION_MAX_AGE_SECONDS,
+  SellerOnboardingInputError,
+  verifySellerToken,
+} from "@/lib/server-seller-onboarding";
+import { CONNECT_PAGE, getSellerEmailForPage, SELLER_SESSION } from "./session";
+
+export async function requestVerification(form: FormData) {
+  const email = form.get("email");
+  if (typeof email !== "string") redirect(`${CONNECT_PAGE}?notice=email-error`);
+
+  try {
+    await requestSellerVerification(email);
+  } catch {
+    redirect(`${CONNECT_PAGE}?notice=email-error`);
+  }
+
+  redirect(`${CONNECT_PAGE}?notice=check-email`);
+}
+
+export async function confirmVerification(form: FormData) {
+  const token = form.get("token");
+  if (typeof token !== "string") redirect(`${CONNECT_PAGE}?notice=invalid-link`);
+
+  let session: string | null;
+  try {
+    session = await verifySellerToken(token);
+  } catch {
+    redirect(`${CONNECT_PAGE}?notice=verification-error`);
+  }
+  if (!session) redirect(`${CONNECT_PAGE}?notice=invalid-link`);
+
+  (await cookies()).set(SELLER_SESSION, session, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: SELLER_SESSION_MAX_AGE_SECONDS,
+    path: CONNECT_PAGE,
+  });
+  redirect(CONNECT_PAGE);
+}
+
+async function requireVerifiedSeller() {
+  const email = await getSellerEmailForPage();
+  if (!email) redirect(`${CONNECT_PAGE}?notice=verify-first`);
+  return email;
+}
+
+export async function startOnboarding() {
+  const email = await requireVerifiedSeller();
+  let url: string;
+  try {
+    url = await createSellerAccountLink(email);
+  } catch (error) {
+    if (error instanceof SellerOnboardingInputError) redirect(`${CONNECT_PAGE}?notice=stripe-review`);
+    if (error instanceof Stripe.errors.StripeError) {
+      console.warn("Stripe onboarding request failed.", { type: error.type, code: error.code, status: error.statusCode });
+    }
+    redirect(`${CONNECT_PAGE}?notice=stripe-error`);
+  }
+  redirect(url);
+}
+
+export async function checkStripeStatus() {
+  const email = await requireVerifiedSeller();
+  try {
+    await refreshSellerStripeReadiness(email);
+  } catch {
+    redirect(`${CONNECT_PAGE}?notice=status-error`);
+  }
+  redirect(CONNECT_PAGE);
+}
+
+export async function enableListings(form: FormData) {
+  const email = await requireVerifiedSeller();
+  const ids = form.getAll("listing").filter((id): id is string => typeof id === "string");
+  if (!ids.length) redirect(`${CONNECT_PAGE}?notice=select-listings`);
+
+  let enabled: number;
+  try {
+    enabled = await enableVerifiedSellerListings(email, ids);
+  } catch {
+    redirect(`${CONNECT_PAGE}?notice=listings-error`);
+  }
+  redirect(`${CONNECT_PAGE}?notice=${enabled > 0 ? "listings-enabled" : "listings-error"}`);
+}

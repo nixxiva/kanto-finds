@@ -1,0 +1,118 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import {
+  getSellerOnboardingView,
+  refreshSellerStripeReadiness,
+} from "@/lib/server-seller-onboarding";
+import {
+  checkStripeStatus,
+  enableListings,
+  requestVerification,
+  startOnboarding,
+} from "./actions";
+import { getSellerEmailForPage } from "./session";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Seller payments", referrer: "no-referrer" };
+
+const notices: Record<string, string> = {
+  "check-email": "If this email matches a listing, check your inbox for a verification link.",
+  "email-error": "We couldn’t request a link. Check the email address and try again in a minute.",
+  "invalid-link": "That verification link has expired or was already used. Request a new one.",
+  "verification-error": "We couldn’t verify the link. Try opening it from your email again.",
+  "verify-first": "Verify your listing email to continue.",
+  "stripe-error": "We couldn’t open Stripe onboarding. Try again in a moment.",
+  "stripe-review": "An earlier Stripe connection needs review before you can retry.",
+  "status-error": "We couldn’t check your Stripe status. Try again in a moment.",
+  "select-listings": "Select at least one listing to enable.",
+  "listings-error": "We couldn’t enable the selected listings. Check your Stripe status and try again.",
+  "listings-enabled": "Payments enabled for your selected listings.",
+};
+
+export default async function SellerPaymentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ notice?: string | string[]; stripe?: string | string[] }>;
+}) {
+  const { notice, stripe } = await searchParams;
+  const email = await getSellerEmailForPage();
+  let statusError = false;
+  if (email && stripe === "return") {
+    try {
+      await refreshSellerStripeReadiness(email);
+    } catch {
+      statusError = true;
+    }
+  }
+  const seller = email ? await getSellerOnboardingView(email) : null;
+  const note = typeof notice === "string" && Object.hasOwn(notices, notice) ? notices[notice] : null;
+
+  return (
+    <main id="main-content" className="mx-auto max-w-2xl px-4 py-6 sm:px-8 sm:py-10">
+      <Link href="/" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">
+        Back to browse
+      </Link>
+      <h1 className="mt-2 font-serif text-3xl tracking-tight sm:text-4xl">Seller payments</h1>
+      {note && <p role="status" className="mt-4 rounded-xl bg-muted px-4 py-3 text-sm">{note}</p>}
+
+      {!seller ? (
+        <form action={requestVerification} className="mt-5 grid gap-4 rounded-2xl border border-border bg-card p-5 sm:p-6">
+          <p className="text-sm text-muted-foreground">Verify the email address on your listing to connect a Stripe account.</p>
+          <label className="grid gap-1.5 text-sm font-medium">
+            Listing email
+            <input name="email" type="email" autoComplete="email" maxLength={255} required
+              className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base" />
+          </label>
+          <Button type="submit" className="justify-self-start">Send verification link</Button>
+        </form>
+      ) : (
+        <div className="mt-5 grid gap-5">
+          <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
+            <h2 className="text-lg font-semibold">Stripe account</h2>
+            <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">Verified listing email {email}</p>
+            {statusError && <p role="status" className="mt-3 text-sm">{notices["status-error"]}</p>}
+            {stripe === "refresh" && seller.readiness !== "ready" && (
+              <p className="mt-3 text-sm">Your Stripe link expired. Continue onboarding to open a fresh link.</p>
+            )}
+            <p className="mt-3 text-sm font-medium">
+              {seller.readiness === "ready" ? "Stripe connected" : seller.readiness === "incomplete" ? "Onboarding incomplete" : "Ready to connect"}
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {seller.readiness !== "ready" && (
+                <form action={startOnboarding}>
+                  <Button type="submit">{seller.readiness === "incomplete" ? "Continue Stripe onboarding" : "Connect with Stripe"}</Button>
+                </form>
+              )}
+              {seller.readiness !== "unconnected" && (
+                <form action={checkStripeStatus}>
+                  <Button type="submit" variant="outline">Check Stripe status</Button>
+                </form>
+              )}
+            </div>
+          </section>
+
+          {seller.readiness === "ready" && (
+            <form action={enableListings} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:p-6">
+              <fieldset className="grid gap-2">
+                <legend className="mb-2 text-lg font-semibold">Listings</legend>
+                {seller.listings.map((listing) => (
+                  <label key={listing.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-border px-3 py-2 text-sm">
+                    <input type="checkbox" name="listing" value={listing.id}
+                      disabled={listing.payment_enabled || listing.payment_status !== "available"} />
+                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{listing.title}</span>
+                    {listing.payment_enabled && <span className="text-muted-foreground">Payments enabled</span>}
+                  </label>
+                ))}
+                {!seller.listings.length && <p className="text-sm text-muted-foreground">No listings match this email.</p>}
+              </fieldset>
+              {seller.listings.some((listing) => !listing.payment_enabled && listing.payment_status === "available") && (
+                <Button type="submit" className="justify-self-start">Enable payments</Button>
+              )}
+            </form>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}

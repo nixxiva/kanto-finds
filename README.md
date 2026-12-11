@@ -35,3 +35,11 @@ In development, **Seller payments** is available with a sandbox API key. **Buy N
 ## Deploy to Vercel
 
 Set the Supabase variables in the Vercel **Production** environment. Add the Brevo variables to enable email there. Link the local folder to the project with `npx vercel link`, then run `npx vercel --prod`.
+
+## Check PayPal sandbox access
+
+1. In PayPal Developer, open **Apps & Credentials → Sandbox → Create App**. Select **Platform** and check whether **Platform Fee** is available in the app settings. [Platform setup](https://developer.paypal.com/platforms/create-account/)
+2. Set `PAYPAL_SANDBOX_CLIENT_ID` and `PAYPAL_SANDBOX_CLIENT_SECRET` in your local `.env.local`.
+3. From the project root, run `node --env-file=.env.local scripts/check-paypal-sandbox.mjs`. It checks authentication and the Partner Referrals permission without displaying credentials or tokens. [Partner Referrals API](https://developer.paypal.com/api/partner-referrals/v2/partner-referrals-create)
+
+A passing check confirms referral access at the OAuth scope level. Confirm platform fees separately with a completed sandbox purchase that records the seller allocation and expected fee.

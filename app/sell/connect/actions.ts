@@ -12,9 +12,10 @@ import {
   SellerOnboardingInputError,
   verifySellerToken,
 } from "@/lib/server-seller-onboarding";
-import { CONNECT_PAGE, getSellerEmailForPage, SELLER_SESSION } from "./session";
+import { CONNECT_PAGE, getSellerEmailForPage, requireSellerOnboardingEnabled, SELLER_SESSION } from "./session";
 
 export async function requestVerification(form: FormData) {
+  requireSellerOnboardingEnabled();
   const email = form.get("email");
   if (typeof email !== "string") redirect(`${CONNECT_PAGE}?notice=email-error`);
 
@@ -28,6 +29,7 @@ export async function requestVerification(form: FormData) {
 }
 
 export async function confirmVerification(form: FormData) {
+  requireSellerOnboardingEnabled();
   const token = form.get("token");
   if (typeof token !== "string") redirect(`${CONNECT_PAGE}?notice=invalid-link`);
 

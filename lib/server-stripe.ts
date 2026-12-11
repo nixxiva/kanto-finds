@@ -2,9 +2,14 @@ import "server-only";
 
 import Stripe from "stripe";
 
-export function getStripe() {
+function getStripeSandboxSecretKey() {
   const secretKey = process.env.STRIPE_SECRET_KEY;
-  if (!secretKey || !/^sk_test_[a-zA-Z0-9]+$/.test(secretKey)) {
+  return secretKey && /^sk_test_[a-zA-Z0-9]+$/.test(secretKey) ? secretKey : null;
+}
+
+export function getStripe() {
+  const secretKey = getStripeSandboxSecretKey();
+  if (!secretKey) {
     throw new Error("Set STRIPE_SECRET_KEY to a Stripe sandbox secret key.");
   }
 
@@ -14,6 +19,15 @@ export function getStripe() {
 export function getStripeWebhookSecret() {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   return secret && /^whsec_\S+$/.test(secret) ? secret : null;
+}
+
+export function stripePaymentAvailability() {
+  const sandboxConfigured = Boolean(getStripeSandboxSecretKey());
+  const development = process.env.NODE_ENV === "development";
+  const checkout = sandboxConfigured && Boolean(getStripeWebhookSecret()) &&
+    (development || process.env.MARKETPLACE_CHECKOUT_ENABLED === "true");
+
+  return { sellerOnboarding: checkout || (sandboxConfigured && development), checkout };
 }
 
 export async function stripeSellerPaymentsReady(stripe: Stripe, accountId: string, options: Stripe.RequestOptions) {

@@ -24,6 +24,14 @@ With Brevo configured, the seller receives the buyer's message by email and can 
 
 To enable email, set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` to your Brevo API key and verified sender address. If you run the app on a different port or domain, set `MARKETPLACE_ORIGIN` to the origin to use in listing links.
 
+## Optional Stripe sandbox payments
+
+Run the catalog, listing creation, and seller messaging with the initial migration and the Supabase settings above. Stripe is optional on the hosted site.
+
+To test Stripe Connect, apply [the payment migration](supabase/migrations/002_stripe_connect.sql) and [the seller onboarding migration](supabase/migrations/003_seller_onboarding.sql). Use an authorized Stripe sandbox with Connect access. Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `MARKETPLACE_ORIGIN` for your test environment. Use [a Connect webhook](https://docs.stripe.com/connect/webhooks) at `/api/stripe/webhook` for `checkout.session.completed`, `checkout.session.expired`, and `account.updated`. Configure Brevo for seller verification.
+
+In development, **Seller payments** is available with a sandbox API key. **Buy Now** also requires the webhook signing secret. On Vercel, set `MARKETPLACE_CHECKOUT_ENABLED=true` after you configure and check the webhook. For a portfolio deployment with buyer and seller messaging, leave that flag blank. Reconcile pending Stripe orders before retiring a sandbox. [Checkout recovery](docs/checkout-recovery.md)
+
 ## Deploy to Vercel
 
 Set the Supabase variables in the Vercel **Production** environment. Add the Brevo variables to enable email there. Link the local folder to the project with `npx vercel link`, then run `npx vercel --prod`.

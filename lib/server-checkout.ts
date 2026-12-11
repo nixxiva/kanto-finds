@@ -5,7 +5,7 @@ import type Stripe from "stripe";
 import { BUYER_CHECKOUT_TOKEN_PATTERN, CHECKOUT_ID_PATTERN } from "@/lib/checkout-session";
 import { supabase } from "@/lib/server-market";
 import { getMarketplaceOrigin } from "@/lib/server-notifications";
-import { getStripe, getStripeWebhookSecret, stripeSellerPaymentsReady } from "@/lib/server-stripe";
+import { getStripe, stripePaymentAvailability, stripeSellerPaymentsReady } from "@/lib/server-stripe";
 
 const SESSION_RETRY_WINDOW_MS = 23 * 60 * 60 * 1000;
 const STRIPE_REQUEST_OPTIONS = { timeout: 10000, maxNetworkRetries: 1 };
@@ -53,11 +53,6 @@ export class CheckoutInputError extends Error {
   }
 }
 
-function checkoutEnabled() {
-  return Boolean(getStripeWebhookSecret()) &&
-    (process.env.NODE_ENV === "development" || process.env.MARKETPLACE_CHECKOUT_ENABLED === "true");
-}
-
 function buyerDigest(buyerToken?: string) {
   return buyerToken && BUYER_CHECKOUT_TOKEN_PATTERN.test(buyerToken)
     ? createHash("sha256").update(buyerToken).digest("hex")
@@ -74,6 +69,7 @@ export async function getBuyerCheckoutReceipt(listingId: string, buyerToken?: st
     .eq("buyer_token_digest", digest);
   const { data, error } = await (orderId ? query.eq("id", orderId) : query.in("status", ["pending", "paid"]))
     .maybeSingle<CheckoutReceipt>();
+  if (error?.code === "PGRST205" || error?.code === "42P01") return null;
   if (error) throw new Error("Could not read the checkout receipt.");
   return data;
 }
@@ -129,8 +125,7 @@ export async function getListingCheckoutState(listingId: string, buyerToken?: st
     const listing = await getCheckoutListing(client, listingId);
     if (!listing) return { kind: "hidden" };
     if (listing.payment_status === "sold") return { kind: "sold" };
-    if (!checkoutEnabled()) return { kind: "hidden" };
-    getStripe();
+    if (!stripePaymentAvailability().checkout) return { kind: "hidden" };
     checkoutOrigin();
     if (listing.payment_status === "reserved") {
       const attempt = await getPendingAttempt(client, listingId);
@@ -212,7 +207,7 @@ async function openSessionUrl(client: Database, attempt: CheckoutAttempt, sessio
 }
 
 export async function startListingCheckout(listingId: string, buyerToken: string, expectedOrderId?: string): Promise<string> {
-  if (!checkoutEnabled() || !CHECKOUT_ID_PATTERN.test(listingId)) throw new CheckoutInputError("unavailable");
+  if (!stripePaymentAvailability().checkout || !CHECKOUT_ID_PATTERN.test(listingId)) throw new CheckoutInputError("unavailable");
   const digest = buyerDigest(buyerToken);
   if (!digest) throw new CheckoutInputError("try-again");
 
@@ -279,7 +274,7 @@ export async function startListingCheckout(listingId: string, buyerToken: string
 }
 
 export async function cancelListingCheckout(listingId: string, buyerToken: string, expectedOrderId: string): Promise<void> {
-  if (!checkoutEnabled() || !CHECKOUT_ID_PATTERN.test(listingId)) throw new CheckoutInputError("unavailable");
+  if (!stripePaymentAvailability().checkout || !CHECKOUT_ID_PATTERN.test(listingId)) throw new CheckoutInputError("unavailable");
   const digest = buyerDigest(buyerToken);
   if (!digest) throw new CheckoutInputError("owner-only");
 
@@ -303,7 +298,7 @@ export async function cancelListingCheckout(listingId: string, buyerToken: strin
 }
 
 export async function checkListingCheckoutAvailability(listingId: string): Promise<void> {
-  if (!checkoutEnabled() || !CHECKOUT_ID_PATTERN.test(listingId)) throw new CheckoutInputError("unavailable");
+  if (!stripePaymentAvailability().checkout || !CHECKOUT_ID_PATTERN.test(listingId)) throw new CheckoutInputError("unavailable");
   const client = supabase();
   const attempt = await getPendingAttempt(client, listingId);
   if (!attempt) return;

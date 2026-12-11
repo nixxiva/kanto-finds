@@ -1,9 +1,10 @@
 import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
+import type Stripe from "stripe";
 import { emailAddress, supabase } from "@/lib/server-market";
 import { getBrevoSender, getMarketplaceOrigin, sendBrevoEmail } from "@/lib/server-notifications";
-import { getStripe } from "@/lib/server-stripe";
+import { getStripe, stripeSellerPaymentsReady } from "@/lib/server-stripe";
 
 export const SELLER_SESSION_MAX_AGE_SECONDS = 2 * 60 * 60;
 
@@ -196,18 +197,25 @@ export async function refreshSellerStripeReadiness(email: string): Promise<void>
   const seller = await getSeller(client, email);
   if (!seller?.stripe_account_id) return;
 
-  const account = await getStripe().v2.core.accounts.retrieve(
-    seller.stripe_account_id,
-    { include: ["configuration.merchant"] },
-    STRIPE_REQUEST_OPTIONS,
-  );
-  const capabilities = account.configuration?.merchant?.capabilities;
-  const ready = account.livemode === false && capabilities?.card_payments?.status === "active" &&
-    capabilities.stripe_balance?.payouts?.status === "active";
+  await syncSellerStripeReadiness(client, getStripe(), seller.stripe_account_id);
+}
+
+export async function refreshSellerStripeReadinessForAccount(stripe: Stripe, accountId: string) {
+  const client = supabase();
+  const { data, error } = await client.from("sellers")
+    .select("id")
+    .eq("stripe_account_id", accountId)
+    .maybeSingle<{ id: string }>();
+  if (error) throw new Error("Could not find this Stripe account.");
+  if (data) await syncSellerStripeReadiness(client, stripe, accountId);
+}
+
+async function syncSellerStripeReadiness(client: ReturnType<typeof supabase>, stripe: Stripe, accountId: string) {
+  const ready = await stripeSellerPaymentsReady(stripe, accountId, STRIPE_REQUEST_OPTIONS);
   const { error } = await client.from("sellers")
     .update({ payments_ready: ready })
-    .eq("id", seller.id)
-    .eq("stripe_account_id", seller.stripe_account_id);
+    .eq("stripe_account_id", accountId)
+    .neq("payments_ready", ready);
   if (error) throw new Error("Could not save this account's Stripe status.");
 }
 

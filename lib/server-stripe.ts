@@ -10,3 +10,15 @@ export function getStripe() {
 
   return new Stripe(secretKey);
 }
+
+export function getStripeWebhookSecret() {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET;
+  return secret && /^whsec_\S+$/.test(secret) ? secret : null;
+}
+
+export async function stripeSellerPaymentsReady(stripe: Stripe, accountId: string, options: Stripe.RequestOptions) {
+  const account = await stripe.v2.core.accounts.retrieve(accountId, { include: ["configuration.merchant"] }, options);
+  const capabilities = account.configuration?.merchant?.capabilities;
+  return account.closed !== true && account.livemode === false && capabilities?.card_payments?.status === "active" &&
+    capabilities.stripe_balance?.payouts?.status === "active";
+}

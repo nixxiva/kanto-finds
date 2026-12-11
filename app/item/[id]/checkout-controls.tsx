@@ -18,7 +18,6 @@ const notices: Record<string, string> = {
 };
 
 function getNotice(code: string | undefined, state: CheckoutState["kind"]) {
-  if (code === "payment-return") return state === "resume" ? notices["confirmation-pending"] : undefined;
   if (code === "back" && state !== "resume") return undefined;
   if (code === "released" && state !== "buy") return undefined;
   return code && Object.hasOwn(notices, code) ? notices[code] : undefined;

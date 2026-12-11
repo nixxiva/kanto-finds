@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, MapPin } from "lucide-react";
 import { ListedTime } from "@/components/listed-time";
 import { getListing, getListingPhotoUrls } from "@/lib/server-market";
 import { ListingPhotoGallery } from "@/components/listing-photo-gallery";
 import { formatPrice } from "@/lib/price";
 import { BUYER_CHECKOUT_COOKIE } from "@/lib/checkout-session";
-import { getListingCheckoutState } from "@/lib/server-checkout";
+import { getBuyerCheckoutReceipt, getListingCheckoutState } from "@/lib/server-checkout";
 import { CheckoutControls } from "./checkout-controls";
 import { MessageSellerForm } from "./message-seller-form";
 
@@ -21,10 +21,15 @@ export default async function ListingPage({ params, searchParams }: {
   const listing = await getListing(id);
   if (!listing) notFound();
   const buyerToken = (await cookies()).get(BUYER_CHECKOUT_COOKIE)?.value;
-  const [photos, checkoutState, { checkout }] = await Promise.all([
+  const { checkout } = await searchParams;
+  if (checkout === "payment-return") {
+    const receipt = await getBuyerCheckoutReceipt(listing.id, buyerToken);
+    if (receipt) redirect(`/item/${listing.id}/checkout/${receipt.id}`);
+  }
+
+  const [photos, checkoutState] = await Promise.all([
     getListingPhotoUrls(listing),
     getListingCheckoutState(listing.id, buyerToken),
-    searchParams,
   ]);
 
   return (

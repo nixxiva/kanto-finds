@@ -5,7 +5,7 @@ import type Stripe from "stripe";
 import { BUYER_CHECKOUT_TOKEN_PATTERN, CHECKOUT_ID_PATTERN } from "@/lib/checkout-session";
 import { supabase } from "@/lib/server-market";
 import { getMarketplaceOrigin } from "@/lib/server-notifications";
-import { getStripe } from "@/lib/server-stripe";
+import { getStripe, getStripeWebhookSecret, stripeSellerPaymentsReady } from "@/lib/server-stripe";
 
 const SESSION_RETRY_WINDOW_MS = 23 * 60 * 60 * 1000;
 const STRIPE_REQUEST_OPTIONS = { timeout: 10000, maxNetworkRetries: 1 };
@@ -45,6 +45,8 @@ type CheckoutAttempt = {
   created_at: string;
 };
 
+type CheckoutReceipt = Pick<CheckoutAttempt, "id" | "status" | "amount_cents">;
+
 export class CheckoutInputError extends Error {
   constructor(public readonly code: CheckoutErrorCode) {
     super(code);
@@ -52,14 +54,28 @@ export class CheckoutInputError extends Error {
 }
 
 function checkoutEnabled() {
-  return process.env.NODE_ENV === "development" ||
-    (process.env.MARKETPLACE_CHECKOUT_ENABLED === "true" && Boolean(process.env.STRIPE_WEBHOOK_SECRET));
+  return Boolean(getStripeWebhookSecret()) &&
+    (process.env.NODE_ENV === "development" || process.env.MARKETPLACE_CHECKOUT_ENABLED === "true");
 }
 
 function buyerDigest(buyerToken?: string) {
   return buyerToken && BUYER_CHECKOUT_TOKEN_PATTERN.test(buyerToken)
     ? createHash("sha256").update(buyerToken).digest("hex")
     : null;
+}
+
+export async function getBuyerCheckoutReceipt(listingId: string, buyerToken?: string, orderId?: string) {
+  const digest = buyerDigest(buyerToken);
+  if (!digest || !CHECKOUT_ID_PATTERN.test(listingId) || (orderId && !CHECKOUT_ID_PATTERN.test(orderId))) return null;
+
+  const query = supabase().from("orders")
+    .select("id,status,amount_cents")
+    .eq("listing_id", listingId)
+    .eq("buyer_token_digest", digest);
+  const { data, error } = await (orderId ? query.eq("id", orderId) : query.in("status", ["pending", "paid"]))
+    .maybeSingle<CheckoutReceipt>();
+  if (error) throw new Error("Could not read the checkout receipt.");
+  return data;
 }
 
 function checkoutOrigin() {
@@ -106,15 +122,16 @@ async function getPendingAttempt(client: Database, listingId: string) {
 }
 
 export async function getListingCheckoutState(listingId: string, buyerToken?: string): Promise<CheckoutState> {
-  if (!checkoutEnabled() || !CHECKOUT_ID_PATTERN.test(listingId)) return { kind: "hidden" };
+  if (!CHECKOUT_ID_PATTERN.test(listingId)) return { kind: "hidden" };
 
   try {
-    getStripe();
-    checkoutOrigin();
     const client = supabase();
     const listing = await getCheckoutListing(client, listingId);
     if (!listing) return { kind: "hidden" };
     if (listing.payment_status === "sold") return { kind: "sold" };
+    if (!checkoutEnabled()) return { kind: "hidden" };
+    getStripe();
+    checkoutOrigin();
     if (listing.payment_status === "reserved") {
       const attempt = await getPendingAttempt(client, listingId);
       return attempt && attempt.buyer_token_digest === buyerDigest(buyerToken)
@@ -194,17 +211,6 @@ async function openSessionUrl(client: Database, attempt: CheckoutAttempt, sessio
   return url.href;
 }
 
-async function assertStripeAccountReady(stripe: Stripe, accountId: string) {
-  const account = await stripe.v2.core.accounts.retrieve(
-    accountId, { include: ["configuration.merchant"] }, STRIPE_REQUEST_OPTIONS,
-  );
-  const capabilities = account.configuration?.merchant?.capabilities;
-  if (account.livemode !== false || capabilities?.card_payments?.status !== "active" ||
-    capabilities.stripe_balance?.payouts?.status !== "active") {
-    throw new CheckoutInputError("unavailable");
-  }
-}
-
 export async function startListingCheckout(listingId: string, buyerToken: string, expectedOrderId?: string): Promise<string> {
   if (!checkoutEnabled() || !CHECKOUT_ID_PATTERN.test(listingId)) throw new CheckoutInputError("unavailable");
   const digest = buyerDigest(buyerToken);
@@ -227,7 +233,9 @@ export async function startListingCheckout(listingId: string, buyerToken: string
   const origin = checkoutOrigin();
   const accountId = pending?.stripe_account_id ?? await getEligibleAccount(client, listing);
   if (!accountId) throw new CheckoutInputError("unavailable");
-  await assertStripeAccountReady(stripe, accountId);
+  if (!(await stripeSellerPaymentsReady(stripe, accountId, STRIPE_REQUEST_OPTIONS))) {
+    throw new CheckoutInputError("unavailable");
+  }
 
   const attempt = pending ?? await reserveCheckout(client, listingId, digest);
   if (attempt.stripe_checkout_session_id) {

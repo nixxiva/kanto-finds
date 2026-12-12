@@ -5,7 +5,7 @@ import type { ChangeEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ImagePlus, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ACCEPTED_PHOTO_TYPES, CATEGORIES, MAX_LISTING_PHOTOS, MAX_PHOTO_BYTES } from "@/lib/market";
+import { ACCEPTED_PHOTO_TYPES, CATEGORIES, MAX_LISTING_PHOTOS, MAX_PHOTO_BYTES, type ListingCurrency } from "@/lib/market";
 import { ListingPhotoGallery } from "@/components/listing-photo-gallery";
 import { preparePhotos, type SelectedPhoto } from "./prepare-photos";
 import { formatPrice } from "@/lib/price";
@@ -22,9 +22,10 @@ const emptyDraft = {
   location: "",
 };
 
-export function CreateListingForm() {
+export function CreateListingForm({ supportsPesos, sandboxUsd }: { supportsPesos: boolean; sandboxUsd: boolean }) {
   const router = useRouter();
   const [draft, setDraft] = useState(emptyDraft);
+  const [currency, setCurrency] = useState<ListingCurrency>(supportsPesos ? "PHP" : "USD");
   const [photos, setPhotos] = useState<SelectedPhoto[]>([]);
   const previewUrls = useRef(new Set<string>());
   const [photoError, setPhotoError] = useState("");
@@ -139,9 +140,19 @@ export function CreateListingForm() {
             <input name="title" required maxLength={255} value={draft.title} onChange={changeField} placeholder="e.g. Oak bedside table" className={fieldClass} />
           </label>
 
+          {sandboxUsd ? (
+            <label className={labelClass}>
+              Currency
+              <select name="currency" value={currency} onChange={(event) => setCurrency(event.target.value === "USD" ? "USD" : "PHP")} className={fieldClass}>
+                <option value="PHP">Philippine peso (PHP)</option>
+                <option value="USD">US dollar (USD) for sandbox checkout</option>
+              </select>
+            </label>
+          ) : supportsPesos && <input type="hidden" name="currency" value={currency} />}
+
           <div className="grid gap-5 sm:grid-cols-2">
             <label className={labelClass}>
-              Price (USD)
+              Price ({currency})
               <input name="price" type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" required value={draft.price} onChange={changeField} placeholder="0.00" className={fieldClass} />
             </label>
             <label className={labelClass}>
@@ -189,7 +200,7 @@ export function CreateListingForm() {
           <div className="grid gap-3 p-4 text-[#193f31] sm:p-5">
             {draft.category && <p className="text-sm font-semibold text-[#4f6254]">{draft.category}</p>}
             <p className="text-lg font-semibold [overflow-wrap:anywhere]">{draft.title || "Your title"}</p>
-            <p className="text-lg font-semibold">{draft.price ? formatPrice(Number(draft.price)) : "Price"}</p>
+            <p className="text-lg font-semibold">{draft.price ? formatPrice(Number(draft.price), currency) : "Price"}</p>
             {draft.location && <p className="flex items-center gap-2 text-sm [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="shrink-0" />{draft.location}</p>}
             {draft.description && <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{draft.description}</p>}
             {draft.seller_email && <p className="text-sm text-[#4f6254] [overflow-wrap:anywhere]">{draft.seller_email}</p>}

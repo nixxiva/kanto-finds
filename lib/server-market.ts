@@ -14,12 +14,13 @@ const PHOTO_BUCKET = "listing-images";
 const LISTING_COLUMNS =
   "id,title,description,price,category,seller_email,image_url,location,created_at,updated_at";
 const LISTING_STATUS_COLUMNS = `${LISTING_COLUMNS},payment_status`;
+const LISTING_PROJECTIONS = [`${LISTING_STATUS_COLUMNS},currency`, LISTING_STATUS_COLUMNS, LISTING_COLUMNS];
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type ListingFields = Pick<
   Listing,
-  "title" | "description" | "price" | "category" | "seller_email" | "location"
+  "title" | "description" | "price" | "category" | "seller_email" | "location" | "currency"
 >;
 
 export class MarketInputError extends Error {
@@ -41,6 +42,24 @@ export function supabase() {
   });
 }
 
+function listingProjection() {
+  let index = 0;
+  return async function read<T extends { error: { code: string } | null }>(query: (columns: string) => PromiseLike<T>) {
+    let result = await query(LISTING_PROJECTIONS[index]);
+    while (result.error?.code === "42703" && index < LISTING_PROJECTIONS.length - 1) {
+      result = await query(LISTING_PROJECTIONS[++index]);
+    }
+    return result;
+  };
+}
+
+export async function supportsListingCurrency(client = supabase()) {
+  const { error } = await client.from("listings").select("currency").limit(1);
+  if (error?.code === "42703") return false;
+  if (error) throw new Error("Could not determine the listing currency.");
+  return true;
+}
+
 export async function getListings(category?: string): Promise<Listing[]> {
   const client = supabase();
   const listings: Listing[] = [];
@@ -57,14 +76,9 @@ export async function getListings(category?: string): Promise<Listing[]> {
       .returns<Listing[]>();
   }
 
-  let columns = LISTING_STATUS_COLUMNS;
+  const read = listingProjection();
   for (let offset = 0; ; offset += batchSize) {
-    let result = await loadPage(columns, offset);
-    if (result.error?.code === "42703" && columns === LISTING_STATUS_COLUMNS) {
-      columns = LISTING_COLUMNS;
-      result = await loadPage(columns, offset);
-    }
-    const { data, error } = result;
+    const { data, error } = await read((columns) => loadPage(columns, offset));
     if (error) throw new Error("Could not load listings.");
     listings.push(...data);
     if (data.length < batchSize) return listings;
@@ -75,10 +89,9 @@ export async function getListing(id: string): Promise<Listing | null> {
   if (!UUID.test(id)) return null;
 
   const client = supabase();
-  const loadListing = (columns: string) => client.from("listings").select(columns).eq("id", id).maybeSingle<Listing>();
-  let result = await loadListing(LISTING_STATUS_COLUMNS);
-  if (result.error?.code === "42703") result = await loadListing(LISTING_COLUMNS);
-  const { data, error } = result;
+  const { data, error } = await listingProjection()((columns) =>
+    client.from("listings").select(columns).eq("id", id).maybeSingle<Listing>(),
+  );
   if (error) throw new Error("Could not load listing.");
   return data;
 }
@@ -122,12 +135,16 @@ function parseListing(form: FormData): ListingFields {
   const category = form.get("category");
   const amount = form.get("price");
   const location = form.get("location");
+  const currency = form.get("currency");
 
   if (typeof category !== "string" || !CATEGORIES.some((entry) => entry === category)) {
     throw new MarketInputError("Choose a category.");
   }
   if (typeof amount !== "string" || !/^\d{1,8}(?:\.\d{1,2})?$/.test(amount.trim())) {
     throw new MarketInputError("Enter a valid price with up to two decimal places.");
+  }
+  if (currency !== null && currency !== "PHP" && currency !== "USD") {
+    throw new MarketInputError("Choose PHP or USD for your listing.");
   }
   if (location !== null && (typeof location !== "string" || location.length > 255 || location.includes("\0"))) {
     throw new MarketInputError("Location must contain at most 255 characters.");
@@ -140,6 +157,7 @@ function parseListing(form: FormData): ListingFields {
     category,
     seller_email: emailAddress(form.get("seller_email")),
     location: location?.trim() || null,
+    ...(currency === "PHP" ? { currency } : {}),
   };
 }
 
@@ -186,6 +204,9 @@ export async function createListing(form: FormData): Promise<string> {
   }
   const photos = await Promise.all(files.map(readPhoto));
   const client = supabase();
+  if (fields.currency === "PHP" && !await supportsListingCurrency(client)) {
+    throw new MarketInputError("Peso listings are temporarily unavailable. Reload the form before publishing.", 503);
+  }
   const bucket = client.storage.from(PHOTO_BUCKET);
   const id = randomUUID();
   const paths = photos.map((photo, index) => photos.length === 1
@@ -217,7 +238,7 @@ export async function createListing(form: FormData): Promise<string> {
 
   if (insertError) {
     // PostgreSQL errors confirm rollback. A network error may hide a successful insert.
-    if (/^[A-Z0-9]{5}$/.test(insertError.code)) {
+    if (/^[A-Z0-9]{5}$/.test(insertError.code) || insertError.code === "PGRST204") {
       await removeUnused(paths);
     }
     throw new Error("Could not save listing.");

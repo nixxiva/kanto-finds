@@ -54,7 +54,7 @@ export default async function ListingPage({ params, searchParams }: {
             <h1 className="text-2xl leading-tight font-medium tracking-tight [overflow-wrap:anywhere] sm:text-[1.75rem]" style={{ fontFamily: "var(--font-display, Georgia)" }}>
               {listing.title}
             </h1>
-            <p className="text-2xl font-semibold">{formatPrice(listing.price)}</p>
+            <p className="text-2xl font-semibold">{formatPrice(listing.price, listing.currency)}</p>
             <CheckoutControls listingId={listing.id} state={checkoutState} notice={checkout} paypal={usePayPal} />
             <ListedTime createdAt={listing.created_at} />
             {listing.location && <p className="flex items-start gap-2 text-sm [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{listing.location}</p>}

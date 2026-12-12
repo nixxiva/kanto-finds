@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
 import type Stripe from "stripe";
-import type { ListingPaymentStatus } from "@/lib/market";
+import type { ListingCurrency, ListingPaymentStatus } from "@/lib/market";
 import { emailAddress, supabase } from "@/lib/server-market";
 import { getBrevoSender, getMarketplaceOrigin, sendBrevoEmail } from "@/lib/server-notifications";
 import { getPayPalSeller } from "@/lib/server-paypal-seller";
@@ -28,6 +28,7 @@ type ClaimListing = {
   title: string;
   payment_status: ListingPaymentStatus;
   payment_seller_id: string | null;
+  currency?: ListingCurrency;
 };
 
 type SellerReadiness = "unconnected" | "incomplete" | "ready";
@@ -136,7 +137,7 @@ async function getSellerPaymentAccount(client: ReturnType<typeof supabase>, emai
 
 export async function getSellerOnboardingView(email: string, provider: SellerPaymentProvider | null = "stripe"): Promise<{
   readiness: SellerReadiness;
-  listings: { id: string; title: string; payment_status: ListingPaymentStatus; payment_enabled: boolean }[];
+  listings: { id: string; title: string; payment_status: ListingPaymentStatus; payment_enabled: boolean; currency: ListingCurrency }[];
 }> {
   const client = supabase();
   const [seller, result] = await Promise.all([
@@ -147,10 +148,11 @@ export async function getSellerOnboardingView(email: string, provider: SellerPay
 
   return {
     readiness: !seller?.connected ? "unconnected" : seller.ready ? "ready" : "incomplete",
-    listings: result.data.map(({ id, title, payment_status, payment_seller_id }) => ({
+    listings: result.data.map(({ id, title, payment_status, payment_seller_id, currency = "USD" }) => ({
       id,
       title,
       payment_status,
+      currency,
       payment_enabled: Boolean(seller?.ready && seller.id === payment_seller_id),
     })),
   };

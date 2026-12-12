@@ -12,6 +12,7 @@ export const ACCEPTED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as
 export const MAX_MESSAGE_LENGTH = 2000;
 
 export type ListingPaymentStatus = "available" | "reserved" | "sold";
+export type ListingCurrency = "PHP" | "USD";
 
 export type Listing = {
   id: string;
@@ -25,4 +26,5 @@ export type Listing = {
   created_at: string;
   updated_at: string;
   payment_status?: ListingPaymentStatus;
+  currency?: ListingCurrency;
 };

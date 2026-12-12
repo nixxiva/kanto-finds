@@ -69,6 +69,7 @@ export default async function ManageListingsPage({
     }
   }
   const seller = email ? await getSellerOnboardingView(email, provider) : null;
+  const sandboxListings = seller?.listings.filter((listing) => listing.currency === "USD") ?? [];
   const note = typeof notice === "string" && Object.hasOwn(notices, notice) ? notices[notice] : null;
 
   return (
@@ -151,7 +152,7 @@ export default async function ManageListingsPage({
             <form action={enableListings} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:p-6">
               <fieldset className="grid gap-2">
                 <legend className="mb-2 text-lg font-semibold">Sandbox checkout</legend>
-                {seller.listings.map((listing) => (
+                {sandboxListings.map((listing) => (
                   <label key={listing.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-border px-3 py-2 text-sm">
                     <input type="checkbox" name="listing" value={listing.id}
                       disabled={listing.payment_enabled || listing.payment_status !== "available"} />
@@ -159,9 +160,9 @@ export default async function ManageListingsPage({
                     {listing.payment_enabled && <span className="text-muted-foreground">Payments enabled</span>}
                   </label>
                 ))}
-                {!seller.listings.length && <p className="text-sm text-muted-foreground">No listings match this email.</p>}
+                {!sandboxListings.length && <p className="text-sm text-muted-foreground">Sandbox checkout is available for USD listings.</p>}
               </fieldset>
-              {seller.listings.some((listing) => !listing.payment_enabled && listing.payment_status === "available") && (
+              {sandboxListings.some((listing) => !listing.payment_enabled && listing.payment_status === "available") && (
                 <Button type="submit" className="justify-self-start">Enable payments</Button>
               )}
             </form>

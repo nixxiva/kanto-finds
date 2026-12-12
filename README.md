@@ -26,9 +26,9 @@ To enable email, set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` to your Brevo API 
 
 ## Close a direct sale
 
-Apply migrations 001 through 004, then run [the direct sales migration](supabase/migrations/005_direct_sales.sql). Configure Brevo so sellers can verify their listing email.
+Apply migrations 001 through 004, then run [the direct sales migration](supabase/migrations/005_direct_sales.sql) and [the listing currency migration](supabase/migrations/006_listing_currency.sql). Configure Brevo so sellers can verify their listing email.
 
-1. Use the **Message Seller** form to agree on an amount and arrange a direct GCash or Maya payment. Listing prices are displayed in USD, so confirm the amount in pesos before paying.
+1. Use the **Message Seller** form to confirm the amount and arrange a direct GCash or Maya payment. New listings default to Philippine pesos. Earlier listings keep their original USD prices.
 2. After you receive payment in your own wallet, open **Manage listings**. Verify the email on the listing.
 3. For the listing you sold, select **I received payment directly from the buyer** and click **Mark as Sold**. Refresh the public listing to check that it says **Sold**.
 
@@ -59,7 +59,7 @@ A passing check confirms referral access at the OAuth scope level. Confirm platf
 1. Apply [the PayPal migration](supabase/migrations/004_paypal_sandbox.sql) after migrations 001 through 003. Deploy the branch to a public HTTPS test deployment on Vercel.
 2. Set the sandbox client credentials, `PAYPAL_PARTNER_MERCHANT_ID`, `PAYPAL_PARTNER_ATTRIBUTION_ID`, and `MARKETPLACE_ORIGIN` for that deployment. Set the origin to the same public HTTPS address. Configure Brevo for seller email verification.
 3. In the PayPal sandbox app, enable **Platform Fee**. Under **Sandbox Webhooks**, add your deployment's `/api/paypal/webhook` URL and subscribe to `PAYMENT.CAPTURE.COMPLETED`. Set `PAYPAL_SANDBOX_WEBHOOK_ID` from that webhook. Set `MARKETPLACE_PAYPAL_ENABLED=true` and redeploy. [PayPal webhook setup](https://developer.paypal.com/api/rest/webhooks/rest/)
-4. Use **Manage listings** to verify the email on a test listing. For a clean onboarding test, connect a fresh Business sandbox seller and enable the listing. In a separate browser session, open **Buy Now (PayPal sandbox)** and approve the order with a Personal sandbox buyer.
+4. Create a USD test listing. Use **Manage listings** to verify the email on the listing, connect a Business sandbox seller, and enable the listing. In a separate browser session, open **Buy Now (PayPal sandbox)** and approve the order with a Personal sandbox buyer.
 5. On return, select **Complete sandbox payment**. Refresh the receipt after PayPal sends the webhook. Check that Supabase has one paid order and that the listing says **Sold**. In PayPal, check that the capture shows the seller proceeds and the 10% platform fee. Resend the webhook to verify that the paid timestamp and order count stay the same.
 
 Use a disposable listing for a sandbox purchase. The app holds a listing for 30 minutes before capture begins. Once capture begins, keep the reservation until you can confirm the outcome in PayPal. PayPal's webhook simulator cannot verify events through the signature verification API, so use a completed sandbox order for the end-to-end test. [PayPal webhook verification](https://developer.paypal.com/api/rest/webhooks/rest/#message-verification)

@@ -1,12 +1,19 @@
-const wholeDollar = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 0,
-});
+import type { ListingCurrency } from "@/lib/market";
 
-const cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+function priceFormatters(locale: string, currency: ListingCurrency) {
+  return {
+    whole: new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: 0 }),
+    fractional: new Intl.NumberFormat(locale, { style: "currency", currency }),
+  };
+}
 
-export function formatPrice(price: number) {
+const prices = {
+  PHP: priceFormatters("en-PH", "PHP"),
+  USD: priceFormatters("en-US", "USD"),
+};
+
+export function formatPrice(price: number, currency: ListingCurrency = "USD") {
   if (price === 0) return "Free";
-  return (Number.isInteger(price) ? wholeDollar : cents).format(price);
+  const { whole, fractional } = prices[currency];
+  return (Number.isInteger(price) ? whole : fractional).format(price);
 }

@@ -21,7 +21,10 @@ export function requireSellerOnboardingEnabled() {
   return provider;
 }
 
+export async function getSellerSessionToken() {
+  return (await cookies()).get(SELLER_SESSION)?.value;
+}
+
 export async function getSellerEmailForPage() {
-  requireSellerOnboardingEnabled();
-  return getVerifiedSellerEmail((await cookies()).get(SELLER_SESSION)?.value);
+  return getVerifiedSellerEmail(await getSellerSessionToken());
 }

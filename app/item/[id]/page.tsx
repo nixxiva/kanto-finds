@@ -33,7 +33,9 @@ export default async function ListingPage({ params, searchParams }: {
     getPayPalCheckoutState(listing.id, buyerToken),
   ]);
   const usePayPal = paypalState.kind !== "hidden";
-  const checkoutState = usePayPal ? paypalState : await getListingCheckoutState(listing.id, buyerToken);
+  const checkoutState = listing.payment_status === "sold"
+    ? { kind: "sold" as const }
+    : usePayPal ? paypalState : await getListingCheckoutState(listing.id, buyerToken);
 
   return (
     <main id="main-content" className="mx-auto max-w-6xl px-4 pt-3 pb-7 sm:px-8 sm:pt-5 sm:pb-10">
@@ -66,6 +68,9 @@ export default async function ListingPage({ params, searchParams }: {
           <section aria-labelledby="listing-seller" className="border-t border-[#deddd3] pt-5">
             <h2 id="listing-seller" className="mb-2 text-lg font-semibold">Seller email</h2>
             <p className="text-[#405849] [overflow-wrap:anywhere]">{listing.seller_email}</p>
+            {listing.price > 0 && checkoutState.kind === "hidden" && listing.payment_status !== "reserved" && (
+              <p className="mt-3 text-sm text-[#405849]">Message the seller to ask if they accept GCash or Maya and arrange payment directly.</p>
+            )}
           </section>
 
           <MessageSellerForm listingId={listing.id} />

@@ -9,13 +9,14 @@ import {
 import {
   checkPaymentStatus,
   enableListings,
+  markListingSold,
   requestVerification,
   startOnboarding,
 } from "./actions";
-import { getSellerEmailForPage, requireSellerOnboardingEnabled } from "./session";
+import { getSellerEmailForPage, sellerOnboardingProvider } from "./session";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Seller payments", referrer: "no-referrer" };
+export const metadata: Metadata = { title: "Manage listings", referrer: "no-referrer" };
 
 const notices: Record<string, string> = {
   "check-email": "If this email matches a listing, check your inbox for a verification link.",
@@ -29,9 +30,14 @@ const notices: Record<string, string> = {
   "select-listings": "Select at least one listing to enable.",
   "listings-error": "We couldn’t enable the selected listings. Check your payment account and try again.",
   "listings-enabled": "Payments enabled for your selected listings.",
+  "confirm-payment": "Confirm that you received payment before marking the listing as sold.",
+  "sale-unavailable": "This listing is unavailable. Check that your verification session matches its seller email.",
+  "sale-reserved": "This listing has a checkout in progress. Wait for it to finish before marking the listing as sold.",
+  "sale-error": "We couldn’t mark this listing as sold. Try again in a moment.",
+  "listing-sold": "The listing is marked as sold.",
 };
 
-export default async function SellerPaymentsPage({
+export default async function ManageListingsPage({
   searchParams,
 }: {
   searchParams: Promise<{
@@ -42,7 +48,7 @@ export default async function SellerPaymentsPage({
     merchantIdInPayPal?: string | string[];
   }>;
 }) {
-  const provider = requireSellerOnboardingEnabled();
+  const provider = sellerOnboardingProvider();
   const { notice, stripe, paypal, merchantId, merchantIdInPayPal } = await searchParams;
   const email = await getSellerEmailForPage();
   const providerName = provider === "paypal" ? "PayPal sandbox" : "Stripe";
@@ -70,12 +76,12 @@ export default async function SellerPaymentsPage({
       <Link href="/" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">
         Back to browse
       </Link>
-      <h1 className="mt-2 font-serif text-3xl tracking-tight sm:text-4xl">Seller payments</h1>
+      <h1 className="mt-2 font-serif text-3xl tracking-tight sm:text-4xl">Manage listings</h1>
       {note && <p role="status" className="mt-4 rounded-xl bg-muted px-4 py-3 text-sm">{note}</p>}
 
       {!seller ? (
         <form action={requestVerification} className="mt-5 grid gap-4 rounded-2xl border border-border bg-card p-5 sm:p-6">
-          <p className="text-sm text-muted-foreground">Verify the email address on your listing to connect a {providerName} account.</p>
+          <p className="text-sm text-muted-foreground">Verify the email address on your listing to manage it.</p>
           <label className="grid gap-1.5 text-sm font-medium">
             Listing email
             <input name="email" type="email" autoComplete="email" maxLength={255} required
@@ -85,34 +91,66 @@ export default async function SellerPaymentsPage({
         </form>
       ) : (
         <div className="mt-5 grid gap-5">
-          <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
-            <h2 className="text-lg font-semibold">{providerName} account</h2>
-            <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">Verified listing email {email}</p>
-            {statusError && <p role="status" className="mt-3 text-sm">{notices["status-error"]}</p>}
-            {stripe === "refresh" && seller.readiness !== "ready" && (
-              <p className="mt-3 text-sm">Your Stripe link expired. Continue onboarding to open a fresh link.</p>
+          <section aria-labelledby="your-listings" className="grid gap-3 rounded-2xl border border-border bg-card p-5 sm:p-6">
+            <h2 id="your-listings" className="text-lg font-semibold">Your listings</h2>
+            <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Verified listing email {email}</p>
+            {seller.listings.length ? (
+              <ul className="divide-y divide-border">
+                {seller.listings.map((listing) => (
+                  <li key={listing.id} className="grid gap-2 py-3">
+                    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <Link href={`/item/${listing.id}`} className="font-medium [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
+                      <span className="text-sm text-muted-foreground">
+                        {listing.payment_status === "sold" ? "Sold" : listing.payment_status === "reserved" ? "Reserved" : "Available"}
+                      </span>
+                    </div>
+                    {listing.payment_status === "available" && (
+                      <form action={markListingSold} className="grid gap-2">
+                        <input type="hidden" name="listing" value={listing.id} />
+                        <label className="flex min-h-11 items-center gap-2 text-sm">
+                          <input type="checkbox" name="payment_received" value="yes" required />
+                          I received payment directly from the buyer.
+                        </label>
+                        <Button type="submit" variant="outline" className="justify-self-start">Mark as Sold</Button>
+                      </form>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">No listings match this email.</p>
             )}
-            <p className="mt-3 text-sm font-medium">
-              {seller.readiness === "ready" ? `${providerName} connected` : seller.readiness === "incomplete" ? "Onboarding incomplete" : "Ready to connect"}
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {seller.readiness !== "ready" && (
-                <form action={startOnboarding}>
-                  <Button type="submit">{seller.readiness === "incomplete" ? "Continue onboarding" : `Connect with ${providerName}`}</Button>
-                </form>
-              )}
-              {seller.readiness !== "unconnected" && (
-                <form action={checkPaymentStatus}>
-                  <Button type="submit" variant="outline">Check account status</Button>
-                </form>
-              )}
-            </div>
           </section>
 
-          {seller.readiness === "ready" && (
+          {provider && (
+            <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
+              <h2 className="text-lg font-semibold">{providerName} account</h2>
+              {statusError && <p role="status" className="mt-3 text-sm">{notices["status-error"]}</p>}
+              {provider === "stripe" && stripe === "refresh" && seller.readiness !== "ready" && (
+                <p className="mt-3 text-sm">Your Stripe link expired. Continue onboarding to open a fresh link.</p>
+              )}
+              <p className="mt-3 text-sm font-medium">
+                {seller.readiness === "ready" ? `${providerName} connected` : seller.readiness === "incomplete" ? "Onboarding incomplete" : "Ready to connect"}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {seller.readiness !== "ready" && (
+                  <form action={startOnboarding}>
+                    <Button type="submit">{seller.readiness === "incomplete" ? "Continue onboarding" : `Connect with ${providerName}`}</Button>
+                  </form>
+                )}
+                {seller.readiness !== "unconnected" && (
+                  <form action={checkPaymentStatus}>
+                    <Button type="submit" variant="outline">Check account status</Button>
+                  </form>
+                )}
+              </div>
+            </section>
+          )}
+
+          {provider && seller.readiness === "ready" && (
             <form action={enableListings} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:p-6">
               <fieldset className="grid gap-2">
-                <legend className="mb-2 text-lg font-semibold">Listings</legend>
+                <legend className="mb-2 text-lg font-semibold">Sandbox checkout</legend>
                 {seller.listings.map((listing) => (
                   <label key={listing.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-border px-3 py-2 text-sm">
                     <input type="checkbox" name="listing" value={listing.id}

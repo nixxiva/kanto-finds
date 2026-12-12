@@ -2,6 +2,7 @@ import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
 import type Stripe from "stripe";
+import type { ListingPaymentStatus } from "@/lib/market";
 import { emailAddress, supabase } from "@/lib/server-market";
 import { getBrevoSender, getMarketplaceOrigin, sendBrevoEmail } from "@/lib/server-notifications";
 import { getPayPalSeller } from "@/lib/server-paypal-seller";
@@ -25,12 +26,13 @@ type Seller = {
 type ClaimListing = {
   id: string;
   title: string;
-  payment_status: string;
+  payment_status: ListingPaymentStatus;
   payment_seller_id: string | null;
 };
 
 type SellerReadiness = "unconnected" | "incomplete" | "ready";
 type SellerPaymentProvider = "stripe" | "paypal";
+type DirectSaleResult = "sold" | "already_sold" | "reserved" | "unavailable";
 
 export class SellerOnboardingInputError extends Error {}
 
@@ -100,6 +102,19 @@ export async function getVerifiedSellerEmail(sessionToken?: string): Promise<str
   return data?.normalized_email ?? null;
 }
 
+export async function markDirectListingSold(listingId: string, sessionToken?: string): Promise<DirectSaleResult> {
+  if (!LISTING_ID.test(listingId) || !sessionToken || !TOKEN.test(sessionToken)) return "unavailable";
+
+  const { data, error } = await supabase().rpc("mark_direct_listing_sold", {
+    p_listing_id: listingId,
+    p_session_digest: tokenDigest(sessionToken),
+  });
+  if (error || (data !== "sold" && data !== "already_sold" && data !== "reserved" && data !== "unavailable")) {
+    throw new Error("Could not mark this listing as sold.");
+  }
+  return data;
+}
+
 async function getSeller(client: ReturnType<typeof supabase>, email: string) {
   const { data, error } = await client
     .from("sellers")
@@ -119,13 +134,13 @@ async function getSellerPaymentAccount(client: ReturnType<typeof supabase>, emai
   return seller && { id: seller.id, connected: Boolean(seller.stripe_account_id), ready: seller.payments_ready };
 }
 
-export async function getSellerOnboardingView(email: string, provider: SellerPaymentProvider = "stripe"): Promise<{
+export async function getSellerOnboardingView(email: string, provider: SellerPaymentProvider | null = "stripe"): Promise<{
   readiness: SellerReadiness;
-  listings: { id: string; title: string; payment_status: string; payment_enabled: boolean }[];
+  listings: { id: string; title: string; payment_status: ListingPaymentStatus; payment_enabled: boolean }[];
 }> {
   const client = supabase();
   const [seller, result] = await Promise.all([
-    getSellerPaymentAccount(client, email, provider),
+    provider ? getSellerPaymentAccount(client, email, provider) : null,
     client.rpc("list_seller_payment_listings", { p_normalized_email: email }).returns<ClaimListing[]>(),
   ]);
   if (result.error || !Array.isArray(result.data)) throw new Error("Could not load listings for this verified email.");

@@ -13,6 +13,7 @@ import {
 const PHOTO_BUCKET = "listing-images";
 const LISTING_COLUMNS =
   "id,title,description,price,category,seller_email,image_url,location,created_at,updated_at";
+const LISTING_STATUS_COLUMNS = `${LISTING_COLUMNS},payment_status`;
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -45,16 +46,25 @@ export async function getListings(category?: string): Promise<Listing[]> {
   const listings: Listing[] = [];
   const batchSize = 100;
 
-  for (let offset = 0; ; offset += batchSize) {
-    let query = client.from("listings").select(LISTING_COLUMNS);
+  function loadPage(columns: string, offset: number) {
+    let query = client.from("listings").select(columns);
     if (category) query = query.eq("category", category);
 
-    const { data, error } = await query
+    return query
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .range(offset, offset + batchSize - 1)
       .returns<Listing[]>();
+  }
 
+  let columns = LISTING_STATUS_COLUMNS;
+  for (let offset = 0; ; offset += batchSize) {
+    let result = await loadPage(columns, offset);
+    if (result.error?.code === "42703" && columns === LISTING_STATUS_COLUMNS) {
+      columns = LISTING_COLUMNS;
+      result = await loadPage(columns, offset);
+    }
+    const { data, error } = result;
     if (error) throw new Error("Could not load listings.");
     listings.push(...data);
     if (data.length < batchSize) return listings;
@@ -64,12 +74,11 @@ export async function getListings(category?: string): Promise<Listing[]> {
 export async function getListing(id: string): Promise<Listing | null> {
   if (!UUID.test(id)) return null;
 
-  const { data, error } = await supabase()
-    .from("listings")
-    .select(LISTING_COLUMNS)
-    .eq("id", id)
-    .maybeSingle<Listing>();
-
+  const client = supabase();
+  const loadListing = (columns: string) => client.from("listings").select(columns).eq("id", id).maybeSingle<Listing>();
+  let result = await loadListing(LISTING_STATUS_COLUMNS);
+  if (result.error?.code === "42703") result = await loadListing(LISTING_COLUMNS);
+  const { data, error } = result;
   if (error) throw new Error("Could not load listing.");
   return data;
 }

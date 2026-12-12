@@ -1,23 +1,24 @@
 "use server";
 
 import { cookies } from "next/headers";
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import Stripe from "stripe";
 import {
   createSellerAccountLink,
   enableVerifiedSellerListings,
+  markDirectListingSold,
   refreshSellerStripeReadiness,
   requestSellerVerification,
   SELLER_SESSION_MAX_AGE_SECONDS,
   SellerOnboardingInputError,
   verifySellerToken,
 } from "@/lib/server-seller-onboarding";
-import { CONNECT_PAGE, getSellerEmailForPage, requireSellerOnboardingEnabled, SELLER_SESSION } from "./session";
+import { CONNECT_PAGE, getSellerEmailForPage, getSellerSessionToken, requireSellerOnboardingEnabled, SELLER_SESSION } from "./session";
 import { createPayPalSellerLink, refreshPayPalSeller } from "@/lib/server-paypal-seller";
 import { PayPalSandboxError } from "@/lib/server-paypal";
 
 export async function requestVerification(form: FormData) {
-  requireSellerOnboardingEnabled();
   const email = form.get("email");
   if (typeof email !== "string") redirect(`${CONNECT_PAGE}?notice=email-error`);
 
@@ -31,7 +32,6 @@ export async function requestVerification(form: FormData) {
 }
 
 export async function confirmVerification(form: FormData) {
-  requireSellerOnboardingEnabled();
   const token = form.get("token");
   if (typeof token !== "string") redirect(`${CONNECT_PAGE}?notice=invalid-link`);
 
@@ -51,6 +51,30 @@ export async function confirmVerification(form: FormData) {
     path: CONNECT_PAGE,
   });
   redirect(CONNECT_PAGE);
+}
+
+export async function markListingSold(form: FormData) {
+  const listingId = form.get("listing");
+  if (typeof listingId !== "string") redirect(`${CONNECT_PAGE}?notice=sale-unavailable`);
+  if (form.get("payment_received") !== "yes") redirect(`${CONNECT_PAGE}?notice=confirm-payment`);
+
+  const sessionToken = await getSellerSessionToken();
+  if (!sessionToken) redirect(`${CONNECT_PAGE}?notice=verify-first`);
+
+  let result: Awaited<ReturnType<typeof markDirectListingSold>>;
+  try {
+    result = await markDirectListingSold(listingId, sessionToken);
+  } catch {
+    redirect(`${CONNECT_PAGE}?notice=sale-error`);
+  }
+
+  if (result === "reserved") redirect(`${CONNECT_PAGE}?notice=sale-reserved`);
+  if (result === "unavailable") redirect(`${CONNECT_PAGE}?notice=sale-unavailable`);
+  if (result === "sold") {
+    revalidatePath("/");
+    revalidatePath(`/item/${listingId}`);
+  }
+  redirect(`${CONNECT_PAGE}?notice=listing-sold`);
 }
 
 async function requireVerifiedSeller() {

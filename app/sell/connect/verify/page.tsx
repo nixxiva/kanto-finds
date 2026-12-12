@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { confirmVerification } from "../actions";
-import { requireSellerOnboardingEnabled } from "../session";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Verify listing email", referrer: "no-referrer" };
@@ -12,7 +11,6 @@ export default async function VerifyListingEmailPage({
 }: {
   searchParams: Promise<{ token?: string | string[] }>;
 }) {
-  requireSellerOnboardingEnabled();
   const { token } = await searchParams;
   const validFormat = typeof token === "string" && /^[0-9a-f]{64}$/.test(token);
 

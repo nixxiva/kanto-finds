@@ -55,7 +55,10 @@ function ListingCard({ listing }: { listing: Listing }) {
           <img src={listing.image_url} alt="" loading="lazy" decoding="async" className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.035]" />
         </div>
         <div className="space-y-1 p-3 sm:p-4">
-          <p className="font-semibold tabular-nums sm:text-lg">{formatPrice(listing.price)}</p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="font-semibold tabular-nums sm:text-lg">{formatPrice(listing.price)}</p>
+            {listing.payment_status === "sold" && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">Sold</span>}
+          </div>
           <h3 className="line-clamp-2 text-sm break-words sm:text-base">{listing.title}</h3>
           <ListedTime createdAt={listing.created_at} />
           {listing.location && (

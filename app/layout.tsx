@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Plus, Store } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { stripePaymentAvailability } from "@/lib/server-stripe";
+import { paypalPaymentAvailability } from "@/lib/server-paypal";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -26,7 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <span>Kanto Finds</span>
             </Link>
             <nav aria-label="Seller actions" className="flex items-center gap-1 sm:gap-2">
-              {stripePaymentAvailability().sellerOnboarding && (
+              {(paypalPaymentAvailability().sellerOnboarding || stripePaymentAvailability().sellerOnboarding) && (
                 <Button asChild variant="ghost" className="px-2 sm:px-4">
                   <Link href="/sell/connect" aria-label="Seller payments">
                     <span className="sm:hidden">Payments</span>

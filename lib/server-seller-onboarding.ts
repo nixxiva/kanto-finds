@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type Stripe from "stripe";
 import { emailAddress, supabase } from "@/lib/server-market";
 import { getBrevoSender, getMarketplaceOrigin, sendBrevoEmail } from "@/lib/server-notifications";
+import { getPayPalSeller } from "@/lib/server-paypal-seller";
 import { getStripe, stripeSellerPaymentsReady } from "@/lib/server-stripe";
 
 export const SELLER_SESSION_MAX_AGE_SECONDS = 2 * 60 * 60;
@@ -29,6 +30,7 @@ type ClaimListing = {
 };
 
 type SellerReadiness = "unconnected" | "incomplete" | "ready";
+type SellerPaymentProvider = "stripe" | "paypal";
 
 export class SellerOnboardingInputError extends Error {}
 
@@ -40,7 +42,7 @@ function onboardingOrigin() {
   const url = getMarketplaceOrigin();
   const localHttp = url?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (!url || url.username || url.password || (url.protocol !== "https:" && !localHttp)) {
-    throw new Error("Stripe Connect requires a valid marketplace origin.");
+    throw new Error("Seller onboarding requires a valid marketplace origin.");
   }
   return url.origin;
 }
@@ -108,24 +110,33 @@ async function getSeller(client: ReturnType<typeof supabase>, email: string) {
   return data;
 }
 
-export async function getSellerOnboardingView(email: string): Promise<{
+async function getSellerPaymentAccount(client: ReturnType<typeof supabase>, email: string, provider: SellerPaymentProvider) {
+  if (provider === "paypal") {
+    const seller = await getPayPalSeller(client, email);
+    return seller && { id: seller.id, connected: Boolean(seller.paypal_merchant_id), ready: seller.paypal_payments_ready };
+  }
+  const seller = await getSeller(client, email);
+  return seller && { id: seller.id, connected: Boolean(seller.stripe_account_id), ready: seller.payments_ready };
+}
+
+export async function getSellerOnboardingView(email: string, provider: SellerPaymentProvider = "stripe"): Promise<{
   readiness: SellerReadiness;
   listings: { id: string; title: string; payment_status: string; payment_enabled: boolean }[];
 }> {
   const client = supabase();
   const [seller, result] = await Promise.all([
-    getSeller(client, email),
+    getSellerPaymentAccount(client, email, provider),
     client.rpc("list_seller_payment_listings", { p_normalized_email: email }).returns<ClaimListing[]>(),
   ]);
   if (result.error || !Array.isArray(result.data)) throw new Error("Could not load listings for this verified email.");
 
   return {
-    readiness: !seller?.stripe_account_id ? "unconnected" : seller.payments_ready ? "ready" : "incomplete",
+    readiness: !seller?.connected ? "unconnected" : seller.ready ? "ready" : "incomplete",
     listings: result.data.map(({ id, title, payment_status, payment_seller_id }) => ({
       id,
       title,
       payment_status,
-      payment_enabled: Boolean(seller?.payments_ready && seller.id === payment_seller_id),
+      payment_enabled: Boolean(seller?.ready && seller.id === payment_seller_id),
     })),
   };
 }
@@ -219,14 +230,14 @@ async function syncSellerStripeReadiness(client: ReturnType<typeof supabase>, st
   if (error) throw new Error("Could not save this account's Stripe status.");
 }
 
-export async function enableVerifiedSellerListings(email: string, ids: string[]): Promise<number> {
+export async function enableVerifiedSellerListings(email: string, ids: string[], provider: SellerPaymentProvider = "stripe"): Promise<number> {
   if (ids.length < 1 || ids.length > 20 || ids.some((id) => !LISTING_ID.test(id))) {
     throw new SellerOnboardingInputError("Select 1 to 20 listings.");
   }
 
   const client = supabase();
-  const seller = await getSeller(client, email);
-  if (!seller?.payments_ready) throw new SellerOnboardingInputError("Complete Stripe onboarding before enabling payments.");
+  const seller = await getSellerPaymentAccount(client, email, provider);
+  if (!seller?.ready) throw new SellerOnboardingInputError("Complete onboarding before enabling payments.");
 
   const results = await Promise.all([...new Set(ids)].map((id) => client.rpc("enable_listing_payments", {
     p_listing_id: id,

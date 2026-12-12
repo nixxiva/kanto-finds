@@ -10,7 +10,7 @@ const notices: Record<string, string> = {
   "checkout-changed": "This checkout has changed. Use the current options below.",
   unavailable: "Checkout is unavailable for this listing.",
   "in-progress": "Checkout in progress.",
-  "confirmation-pending": "Stripe payment confirmation is pending.",
+  "confirmation-pending": "Payment confirmation is pending.",
   "try-again": "Checkout couldn’t finish. Try again in a moment.",
   "owner-only": "Use the browser that started this checkout.",
   "needs-review": "This checkout needs review before the listing can be released.",
@@ -23,26 +23,29 @@ function getNotice(code: string | undefined, state: CheckoutState["kind"]) {
   return code && Object.hasOwn(notices, code) ? notices[code] : undefined;
 }
 
-function CheckoutForm({ listingId, orderId, action, label, primary = false }: {
+function CheckoutForm({ listingId, orderId, action, label, paypal, primary = false }: {
   listingId: string;
   orderId?: string;
   action: (form: FormData) => Promise<void>;
   label: string;
+  paypal: boolean;
   primary?: boolean;
 }) {
   return (
     <form action={action}>
       <input type="hidden" name="listing" value={listingId} />
+      {paypal && <input type="hidden" name="provider" value="paypal" />}
       {orderId && <input type="hidden" name="order" value={orderId} />}
       <Button type="submit" variant={primary ? "default" : "outline"}>{label}</Button>
     </form>
   );
 }
 
-export function CheckoutControls({ listingId, state, notice }: {
+export function CheckoutControls({ listingId, state, notice, paypal }: {
   listingId: string;
   state: CheckoutState;
   notice?: string | string[];
+  paypal: boolean;
 }) {
   const code = typeof notice === "string" ? notice : undefined;
   const message = getNotice(code, state.kind);
@@ -56,14 +59,16 @@ export function CheckoutControls({ listingId, state, notice }: {
           {state.kind === "busy" && (
             <>
               {code !== "in-progress" && <p className="text-sm font-medium">Checkout in progress</p>}
-              <CheckoutForm listingId={listingId} action={checkCheckoutAvailability} label="Check availability" />
+              <CheckoutForm listingId={listingId} action={checkCheckoutAvailability} label="Check availability" paypal={paypal} />
             </>
           )}
-          {state.kind === "buy" && <CheckoutForm listingId={listingId} action={buyListing} label="Buy Now" primary />}
+          {state.kind === "buy" && (
+            <CheckoutForm listingId={listingId} action={buyListing} label={paypal ? "Buy Now (PayPal sandbox)" : "Buy Now"} paypal={paypal} primary />
+          )}
           {state.kind === "resume" && (
             <>
-              <CheckoutForm listingId={listingId} orderId={state.orderId} action={buyListing} label="Resume checkout" primary />
-              <CheckoutForm listingId={listingId} orderId={state.orderId} action={cancelCheckout} label="Cancel checkout" />
+              <CheckoutForm listingId={listingId} orderId={state.orderId} action={buyListing} label="Resume checkout" paypal={paypal} primary />
+              <CheckoutForm listingId={listingId} orderId={state.orderId} action={cancelCheckout} label="Cancel checkout" paypal={paypal} />
             </>
           )}
         </div>

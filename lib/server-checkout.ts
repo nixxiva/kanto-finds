@@ -45,7 +45,7 @@ type CheckoutAttempt = {
   created_at: string;
 };
 
-type CheckoutReceipt = Pick<CheckoutAttempt, "id" | "status" | "amount_cents">;
+type CheckoutReceipt = Pick<CheckoutAttempt, "id" | "status" | "amount_cents"> & { provider?: "stripe" | "paypal" };
 
 export class CheckoutInputError extends Error {
   constructor(public readonly code: CheckoutErrorCode) {
@@ -59,16 +59,19 @@ function buyerDigest(buyerToken?: string) {
     : null;
 }
 
-export async function getBuyerCheckoutReceipt(listingId: string, buyerToken?: string, orderId?: string) {
+export async function getBuyerCheckoutReceipt(
+  listingId: string, buyerToken?: string, orderId?: string, includeProvider = false,
+): Promise<CheckoutReceipt | null> {
   const digest = buyerDigest(buyerToken);
   if (!digest || !CHECKOUT_ID_PATTERN.test(listingId) || (orderId && !CHECKOUT_ID_PATTERN.test(orderId))) return null;
 
   const query = supabase().from("orders")
-    .select("id,status,amount_cents")
+    .select(includeProvider ? "id,status,amount_cents,provider" : "id,status,amount_cents")
     .eq("listing_id", listingId)
     .eq("buyer_token_digest", digest);
   const { data, error } = await (orderId ? query.eq("id", orderId) : query.in("status", ["pending", "paid"]))
     .maybeSingle<CheckoutReceipt>();
+  if (includeProvider && error?.code === "42703") return getBuyerCheckoutReceipt(listingId, buyerToken, orderId);
   if (error?.code === "PGRST205" || error?.code === "42P01") return null;
   if (error) throw new Error("Could not read the checkout receipt.");
   return data;
@@ -112,6 +115,7 @@ async function getPendingAttempt(client: Database, listingId: string) {
     .select(ATTEMPT_COLUMNS)
     .eq("listing_id", listingId)
     .eq("status", "pending")
+    .not("stripe_account_id", "is", null)
     .maybeSingle<CheckoutAttempt>();
   if (error) throw new Error("Could not read the reserved checkout attempt.");
   return data;

@@ -8,6 +8,7 @@ import { ListingPhotoGallery } from "@/components/listing-photo-gallery";
 import { formatPrice } from "@/lib/price";
 import { BUYER_CHECKOUT_COOKIE } from "@/lib/checkout-session";
 import { getBuyerCheckoutReceipt, getListingCheckoutState } from "@/lib/server-checkout";
+import { getPayPalCheckoutState } from "@/lib/server-paypal-checkout";
 import { CheckoutControls } from "./checkout-controls";
 import { MessageSellerForm } from "./message-seller-form";
 
@@ -27,10 +28,12 @@ export default async function ListingPage({ params, searchParams }: {
     if (receipt) redirect(`/item/${listing.id}/checkout/${receipt.id}`);
   }
 
-  const [photos, checkoutState] = await Promise.all([
+  const [photos, paypalState] = await Promise.all([
     getListingPhotoUrls(listing),
-    getListingCheckoutState(listing.id, buyerToken),
+    getPayPalCheckoutState(listing.id, buyerToken),
   ]);
+  const usePayPal = paypalState.kind !== "hidden";
+  const checkoutState = usePayPal ? paypalState : await getListingCheckoutState(listing.id, buyerToken);
 
   return (
     <main id="main-content" className="mx-auto max-w-6xl px-4 pt-3 pb-7 sm:px-8 sm:pt-5 sm:pb-10">
@@ -50,7 +53,7 @@ export default async function ListingPage({ params, searchParams }: {
               {listing.title}
             </h1>
             <p className="text-2xl font-semibold">{formatPrice(listing.price)}</p>
-            <CheckoutControls listingId={listing.id} state={checkoutState} notice={checkout} />
+            <CheckoutControls listingId={listing.id} state={checkoutState} notice={checkout} paypal={usePayPal} />
             <ListedTime createdAt={listing.created_at} />
             {listing.location && <p className="flex items-start gap-2 text-sm [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{listing.location}</p>}
           </header>

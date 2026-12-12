@@ -13,6 +13,8 @@ import {
   verifySellerToken,
 } from "@/lib/server-seller-onboarding";
 import { CONNECT_PAGE, getSellerEmailForPage, requireSellerOnboardingEnabled, SELLER_SESSION } from "./session";
+import { createPayPalSellerLink, refreshPayPalSeller } from "@/lib/server-paypal-seller";
+import { PayPalSandboxError } from "@/lib/server-paypal";
 
 export async function requestVerification(form: FormData) {
   requireSellerOnboardingEnabled();
@@ -58,12 +60,13 @@ async function requireVerifiedSeller() {
 }
 
 export async function startOnboarding() {
+  const provider = requireSellerOnboardingEnabled();
   const email = await requireVerifiedSeller();
   let url: string;
   try {
-    url = await createSellerAccountLink(email);
+    url = provider === "paypal" ? await createPayPalSellerLink(email) : await createSellerAccountLink(email);
   } catch (error) {
-    if (error instanceof SellerOnboardingInputError) redirect(`${CONNECT_PAGE}?notice=stripe-review`);
+    if (error instanceof SellerOnboardingInputError) redirect(`${CONNECT_PAGE}?notice=onboarding-review`);
     if (error instanceof Stripe.errors.StripeError) {
       const detail = process.env.NODE_ENV === "development"
         ? error.message
@@ -80,15 +83,20 @@ export async function startOnboarding() {
         detail,
       });
     }
-    redirect(`${CONNECT_PAGE}?notice=stripe-error`);
+    if (error instanceof PayPalSandboxError) {
+      console.warn("PayPal sandbox onboarding request failed.", { status: error.status });
+    }
+    redirect(`${CONNECT_PAGE}?notice=onboarding-error`);
   }
   redirect(url);
 }
 
-export async function checkStripeStatus() {
+export async function checkPaymentStatus() {
+  const provider = requireSellerOnboardingEnabled();
   const email = await requireVerifiedSeller();
   try {
-    await refreshSellerStripeReadiness(email);
+    if (provider === "paypal") await refreshPayPalSeller(email);
+    else await refreshSellerStripeReadiness(email);
   } catch {
     redirect(`${CONNECT_PAGE}?notice=status-error`);
   }
@@ -96,13 +104,14 @@ export async function checkStripeStatus() {
 }
 
 export async function enableListings(form: FormData) {
+  const provider = requireSellerOnboardingEnabled();
   const email = await requireVerifiedSeller();
   const ids = form.getAll("listing").filter((id): id is string => typeof id === "string");
   if (!ids.length) redirect(`${CONNECT_PAGE}?notice=select-listings`);
 
   let enabled: number;
   try {
-    enabled = await enableVerifiedSellerListings(email, ids);
+    enabled = await enableVerifiedSellerListings(email, ids, provider);
   } catch {
     redirect(`${CONNECT_PAGE}?notice=listings-error`);
   }

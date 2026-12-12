@@ -10,6 +10,13 @@ import {
   CheckoutInputError,
   startListingCheckout,
 } from "@/lib/server-checkout";
+import {
+  cancelPayPalCheckout,
+  capturePayPalCheckout,
+  checkPayPalCheckoutAvailability,
+  startPayPalCheckout,
+} from "@/lib/server-paypal-checkout";
+import { PayPalSandboxError } from "@/lib/server-paypal";
 
 function idFromForm(form: FormData, field: string) {
   const id = form.get(field);
@@ -23,6 +30,8 @@ function checkoutError(operation: string, error: unknown) {
     console.error("Stripe checkout request failed.", {
       operation, type: error.type, code: error.code, status: error.statusCode, requestId: error.requestId,
     });
+  } else if (error instanceof PayPalSandboxError) {
+    console.error("PayPal sandbox checkout request failed.", { operation, status: error.status });
   } else {
     console.error("Marketplace checkout operation failed.", { operation });
   }
@@ -37,7 +46,9 @@ export async function buyListing(form: FormData) {
 
   let url: string;
   try {
-    url = await startListingCheckout(id, buyer, orderId);
+    url = await (form.get("provider") === "paypal"
+      ? startPayPalCheckout(id, buyer, orderId)
+      : startListingCheckout(id, buyer, orderId));
   } catch (error) {
     redirect(`/item/${id}?checkout=${checkoutError("start", error)}`);
   }
@@ -51,7 +62,8 @@ export async function cancelCheckout(form: FormData) {
   if (!buyer) redirect(`/item/${id}?checkout=owner-only`);
 
   try {
-    await cancelListingCheckout(id, buyer, orderId);
+    if (form.get("provider") === "paypal") await cancelPayPalCheckout(id, buyer, orderId);
+    else await cancelListingCheckout(id, buyer, orderId);
   } catch (error) {
     redirect(`/item/${id}?checkout=${checkoutError("cancel", error)}`);
   }
@@ -61,9 +73,25 @@ export async function cancelCheckout(form: FormData) {
 export async function checkCheckoutAvailability(form: FormData) {
   const id = idFromForm(form, "listing");
   try {
-    await checkListingCheckoutAvailability(id);
+    if (form.get("provider") === "paypal") await checkPayPalCheckoutAvailability(id);
+    else await checkListingCheckoutAvailability(id);
   } catch (error) {
     redirect(`/item/${id}?checkout=${checkoutError("check availability", error)}`);
   }
   redirect(`/item/${id}`);
+}
+
+export async function completePayPalPayment(form: FormData) {
+  const id = idFromForm(form, "listing");
+  const orderId = idFromForm(form, "order");
+  const buyer = (await cookies()).get(BUYER_CHECKOUT_COOKIE)?.value;
+  const receipt = `/item/${id}/checkout/${orderId}`;
+  if (!buyer) redirect(`/item/${id}?checkout=retry-browser`);
+
+  try {
+    await capturePayPalCheckout(id, buyer, orderId);
+  } catch (error) {
+    redirect(`${receipt}?checkout=${checkoutError("capture", error)}`);
+  }
+  redirect(`${receipt}?checkout=confirmation-pending`);
 }

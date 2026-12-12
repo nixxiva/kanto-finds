@@ -1,17 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { refreshPayPalSeller } from "@/lib/server-paypal-seller";
 import {
   getSellerOnboardingView,
   refreshSellerStripeReadiness,
 } from "@/lib/server-seller-onboarding";
 import {
-  checkStripeStatus,
+  checkPaymentStatus,
   enableListings,
   requestVerification,
   startOnboarding,
 } from "./actions";
-import { getSellerEmailForPage } from "./session";
+import { getSellerEmailForPage, requireSellerOnboardingEnabled } from "./session";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Seller payments", referrer: "no-referrer" };
@@ -22,30 +23,46 @@ const notices: Record<string, string> = {
   "invalid-link": "That verification link has expired or was already used. Request a new one.",
   "verification-error": "We couldn’t verify the link. Try opening it from your email again.",
   "verify-first": "Verify your listing email to continue.",
-  "stripe-error": "We couldn’t open Stripe onboarding. Try again in a moment.",
-  "stripe-review": "An earlier Stripe connection needs review before you can retry.",
-  "status-error": "We couldn’t check your Stripe status. Try again in a moment.",
+  "onboarding-error": "We couldn’t open the payment provider’s onboarding. Try again in a moment.",
+  "onboarding-review": "An earlier connection needs review before you can retry.",
+  "status-error": "We couldn’t verify your payment account. Try again in a moment.",
   "select-listings": "Select at least one listing to enable.",
-  "listings-error": "We couldn’t enable the selected listings. Check your Stripe status and try again.",
+  "listings-error": "We couldn’t enable the selected listings. Check your payment account and try again.",
   "listings-enabled": "Payments enabled for your selected listings.",
 };
 
 export default async function SellerPaymentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ notice?: string | string[]; stripe?: string | string[] }>;
+  searchParams: Promise<{
+    notice?: string | string[];
+    stripe?: string | string[];
+    paypal?: string | string[];
+    merchantId?: string | string[];
+    merchantIdInPayPal?: string | string[];
+  }>;
 }) {
-  const { notice, stripe } = await searchParams;
+  const provider = requireSellerOnboardingEnabled();
+  const { notice, stripe, paypal, merchantId, merchantIdInPayPal } = await searchParams;
   const email = await getSellerEmailForPage();
+  const providerName = provider === "paypal" ? "PayPal sandbox" : "Stripe";
   let statusError = false;
-  if (email && stripe === "return") {
+  if (email && provider === "stripe" && stripe === "return") {
     try {
       await refreshSellerStripeReadiness(email);
     } catch {
       statusError = true;
     }
   }
-  const seller = email ? await getSellerOnboardingView(email) : null;
+  if (email && provider === "paypal" && paypal === "return") {
+    try {
+      if (typeof merchantId !== "string" || typeof merchantIdInPayPal !== "string") throw new Error("Missing referral.");
+      await refreshPayPalSeller(email, { trackingId: merchantId, merchantId: merchantIdInPayPal });
+    } catch {
+      statusError = true;
+    }
+  }
+  const seller = email ? await getSellerOnboardingView(email, provider) : null;
   const note = typeof notice === "string" && Object.hasOwn(notices, notice) ? notices[notice] : null;
 
   return (
@@ -58,7 +75,7 @@ export default async function SellerPaymentsPage({
 
       {!seller ? (
         <form action={requestVerification} className="mt-5 grid gap-4 rounded-2xl border border-border bg-card p-5 sm:p-6">
-          <p className="text-sm text-muted-foreground">Verify the email address on your listing to connect a Stripe account.</p>
+          <p className="text-sm text-muted-foreground">Verify the email address on your listing to connect a {providerName} account.</p>
           <label className="grid gap-1.5 text-sm font-medium">
             Listing email
             <input name="email" type="email" autoComplete="email" maxLength={255} required
@@ -69,24 +86,24 @@ export default async function SellerPaymentsPage({
       ) : (
         <div className="mt-5 grid gap-5">
           <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
-            <h2 className="text-lg font-semibold">Stripe account</h2>
+            <h2 className="text-lg font-semibold">{providerName} account</h2>
             <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">Verified listing email {email}</p>
             {statusError && <p role="status" className="mt-3 text-sm">{notices["status-error"]}</p>}
             {stripe === "refresh" && seller.readiness !== "ready" && (
               <p className="mt-3 text-sm">Your Stripe link expired. Continue onboarding to open a fresh link.</p>
             )}
             <p className="mt-3 text-sm font-medium">
-              {seller.readiness === "ready" ? "Stripe connected" : seller.readiness === "incomplete" ? "Onboarding incomplete" : "Ready to connect"}
+              {seller.readiness === "ready" ? `${providerName} connected` : seller.readiness === "incomplete" ? "Onboarding incomplete" : "Ready to connect"}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               {seller.readiness !== "ready" && (
                 <form action={startOnboarding}>
-                  <Button type="submit">{seller.readiness === "incomplete" ? "Continue Stripe onboarding" : "Connect with Stripe"}</Button>
+                  <Button type="submit">{seller.readiness === "incomplete" ? "Continue onboarding" : `Connect with ${providerName}`}</Button>
                 </form>
               )}
               {seller.readiness !== "unconnected" && (
-                <form action={checkStripeStatus}>
-                  <Button type="submit" variant="outline">Check Stripe status</Button>
+                <form action={checkPaymentStatus}>
+                  <Button type="submit" variant="outline">Check account status</Button>
                 </form>
               )}
             </div>

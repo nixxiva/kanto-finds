@@ -43,3 +43,13 @@ Set the Supabase variables in the Vercel **Production** environment. Add the Bre
 3. From the project root, run `node --env-file=.env.local scripts/check-paypal-sandbox.mjs`. It checks authentication and the Partner Referrals permission without displaying credentials or tokens. [Partner Referrals API](https://developer.paypal.com/api/partner-referrals/v2/partner-referrals-create)
 
 A passing check confirms referral access at the OAuth scope level. Confirm platform fees separately with a completed sandbox purchase that records the seller allocation and expected fee.
+
+## Run the PayPal sandbox marketplace
+
+1. Apply [the PayPal migration](supabase/migrations/004_paypal_sandbox.sql) after migrations 001 through 003. Deploy the branch to a public HTTPS test deployment on Vercel.
+2. Set the sandbox client credentials, `PAYPAL_PARTNER_MERCHANT_ID`, `PAYPAL_PARTNER_ATTRIBUTION_ID`, and `MARKETPLACE_ORIGIN` for that deployment. Set the origin to the same public HTTPS address. Configure Brevo for seller email verification.
+3. In the PayPal sandbox app, enable **Platform Fee**. Under **Sandbox Webhooks**, add your deployment's `/api/paypal/webhook` URL and subscribe to `PAYMENT.CAPTURE.COMPLETED`. Set `PAYPAL_SANDBOX_WEBHOOK_ID` from that webhook. Set `MARKETPLACE_PAYPAL_ENABLED=true` and redeploy. [PayPal webhook setup](https://developer.paypal.com/api/rest/webhooks/rest/)
+4. Use **Seller payments** to verify the email on a test listing. For a clean onboarding test, connect a fresh Business sandbox seller and enable the listing. In a separate browser session, open **Buy Now (PayPal sandbox)** and approve the order with a Personal sandbox buyer.
+5. On return, select **Complete sandbox payment**. Refresh the receipt after PayPal sends the webhook. Check that Supabase has one paid order and that the listing says **Sold**. In PayPal, check that the capture shows the seller proceeds and the 10% platform fee. Resend the webhook to verify that the paid timestamp and order count stay the same.
+
+Use a disposable listing for a sandbox purchase. The app holds a listing for 30 minutes before capture begins. Once capture begins, keep the reservation until you can confirm the outcome in PayPal. PayPal's webhook simulator cannot verify events through the signature verification API, so use a completed sandbox order for the end-to-end test. [PayPal webhook verification](https://developer.paypal.com/api/rest/webhooks/rest/#message-verification)

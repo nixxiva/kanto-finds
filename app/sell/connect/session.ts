@@ -2,7 +2,7 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getVerifiedSellerEmail } from "@/lib/server-seller-onboarding";
+import { getVerifiedSellerSession } from "@/lib/server-seller-onboarding";
 import { stripePaymentAvailability } from "@/lib/server-stripe";
 import { paypalPaymentAvailability } from "@/lib/server-paypal";
 
@@ -25,6 +25,6 @@ export async function getSellerSessionToken() {
   return (await cookies()).get(SELLER_SESSION)?.value;
 }
 
-export async function getSellerEmailForPage() {
-  return getVerifiedSellerEmail(await getSellerSessionToken());
+export async function getSellerSession() {
+  return getVerifiedSellerSession(await getSellerSessionToken());
 }

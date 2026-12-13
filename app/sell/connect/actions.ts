@@ -10,16 +10,29 @@ import {
   markDirectListingSold,
   refreshSellerStripeReadiness,
   requestSellerVerification,
+  revokeSellerSession,
   SELLER_SESSION_MAX_AGE_SECONDS,
   SellerOnboardingInputError,
   verifySellerToken,
 } from "@/lib/server-seller-onboarding";
-import { CONNECT_PAGE, getSellerEmailForPage, getSellerSessionToken, requireSellerOnboardingEnabled, SELLER_SESSION } from "./session";
+import { CONNECT_PAGE, getSellerSession, getSellerSessionToken, requireSellerOnboardingEnabled, SELLER_SESSION } from "./session";
 import { createPayPalSellerLink, refreshPayPalSeller } from "@/lib/server-paypal-seller";
 import { PayPalSandboxError } from "@/lib/server-paypal";
 import { CHECKOUT_ID_PATTERN } from "@/lib/checkout-session";
 import { removeWalletSettings, saveWalletSettings, WalletInputError } from "@/lib/server-wallet-payments";
 import { WALLET_METHODS } from "@/lib/wallet-payments";
+
+export async function endSession(form: FormData) {
+  const cookieStore = await cookies();
+  try {
+    await revokeSellerSession(cookieStore.get(SELLER_SESSION)?.value);
+  } catch {
+    redirect(`${CONNECT_PAGE}?notice=end-error`);
+  }
+  cookieStore.delete({ name: SELLER_SESSION, path: CONNECT_PAGE });
+  const notice = form.get("intent") === "switch" ? "switch-email" : "session-ended";
+  redirect(`${CONNECT_PAGE}?notice=${notice}`);
+}
 
 export async function requestVerification(form: FormData) {
   const email = form.get("email");
@@ -35,6 +48,7 @@ export async function requestVerification(form: FormData) {
 }
 
 export async function confirmVerification(form: FormData) {
+  if (await getSellerSession()) redirect(`${CONNECT_PAGE}?notice=already-verified`);
   const token = form.get("token");
   if (typeof token !== "string") redirect(`${CONNECT_PAGE}?notice=invalid-link`);
 
@@ -108,7 +122,7 @@ export async function updateWalletPayment(form: FormData) {
 }
 
 async function requireVerifiedSeller() {
-  const email = await getSellerEmailForPage();
+  const email = (await getSellerSession())?.normalized_email;
   if (!email) redirect(`${CONNECT_PAGE}?notice=verify-first`);
   return email;
 }

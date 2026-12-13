@@ -12,17 +12,23 @@ import { MAX_WALLET_QR_BYTES } from "@/lib/wallet-payments";
 import {
   checkPaymentStatus,
   enableListings,
+  endSession,
   markListingSold,
   requestVerification,
   startOnboarding,
 } from "./actions";
-import { getSellerEmailForPage, sellerOnboardingProvider } from "./session";
+import { getSellerSession, sellerOnboardingProvider } from "./session";
+import { SellerSessionSync } from "./seller-session-sync";
 import { WalletSettings } from "./wallet-settings";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Manage listings", referrer: "no-referrer" };
 
 const notices: Record<string, string> = {
+  "session-ended": "Your seller session has ended.",
+  "switch-email": "Your previous session has ended. Verify another listing email to continue.",
+  "end-error": "Your session is still active. Try ending it again before leaving this device.",
+  "already-verified": "A seller session is active. End it before opening another verification link.",
   "check-email": "If this email matches a listing, check your inbox for a verification link.",
   "email-error": "We couldn’t request a link. Check the email address and try again in a minute.",
   "invalid-link": "That verification link has expired or was already used. Request a new one.",
@@ -73,7 +79,8 @@ export default async function ManageListingsPage({
 }) {
   const provider = sellerOnboardingProvider();
   const { notice, stripe, paypal, merchantId, merchantIdInPayPal } = await searchParams;
-  const email = await getSellerEmailForPage();
+  const session = await getSellerSession();
+  const email = session?.normalized_email;
   const providerName = provider === "paypal" ? "PayPal sandbox" : "Stripe";
   let statusError = false;
   if (email && provider === "stripe" && stripe === "return") {
@@ -103,7 +110,8 @@ export default async function ManageListingsPage({
   ]);
   const walletSettings = walletSettingsResult.status === "fulfilled" ? walletSettingsResult.value : null;
   const walletEligibleListings = walletEligibilityResult.status === "fulfilled" ? walletEligibilityResult.value : null;
-  const note = typeof notice === "string" && Object.hasOwn(notices, notice) ? notices[notice] : null;
+  const ended = notice === "session-ended" || notice === "switch-email";
+  const note = typeof notice === "string" && Object.hasOwn(notices, notice) && !(ended && seller) ? notices[notice] : null;
 
   return (
     <main id="main-content" className="mx-auto max-w-2xl px-4 py-6 sm:px-8 sm:py-10">
@@ -111,6 +119,7 @@ export default async function ManageListingsPage({
         Back to browse
       </Link>
       <h1 className="mt-2 font-serif text-3xl tracking-tight sm:text-4xl">Manage listings</h1>
+      <SellerSessionSync expiresAt={session?.session_expires_at} ended={ended && !seller} />
       {note && <p role="status" className="mt-4 rounded-xl bg-muted px-4 py-3 text-sm">{note}</p>}
 
       {!seller ? (
@@ -121,13 +130,17 @@ export default async function ManageListingsPage({
             <input name="email" type="email" autoComplete="email" maxLength={255} required
               className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base" />
           </label>
-          <Button type="submit" className="justify-self-start">Send verification link</Button>
+          <Button type="submit" className="justify-self-start">Verify email</Button>
         </form>
       ) : (
         <div className="mt-5 grid gap-5">
           <section aria-labelledby="your-listings" className="grid gap-3 rounded-2xl border border-border bg-card p-5 sm:p-6">
             <h2 id="your-listings" className="text-lg font-semibold">Your listings</h2>
             <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Verified listing email {email}</p>
+            <form action={endSession} className="flex flex-wrap gap-2">
+              <Button type="submit" name="intent" value="switch" variant="outline">Use another email</Button>
+              <Button type="submit" name="intent" value="end" variant="ghost">End session</Button>
+            </form>
             {availableWalletListingIds.length > 0 && (!walletSettings || !walletEligibleListings) && (
               <p className="text-sm text-muted-foreground">GCash and Maya settings are currently unavailable.</p>
             )}

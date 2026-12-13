@@ -90,17 +90,25 @@ export async function verifySellerToken(token: string): Promise<string | null> {
   return typeof data === "string" && data ? sessionToken : null;
 }
 
-export async function getVerifiedSellerEmail(sessionToken?: string): Promise<string | null> {
+export async function revokeSellerSession(sessionToken?: string) {
+  if (!sessionToken || !TOKEN.test(sessionToken)) return;
+  const { error } = await supabase().rpc("revoke_seller_session", {
+    p_session_digest: tokenDigest(sessionToken),
+  });
+  if (error) throw new Error("Could not end the seller session.");
+}
+
+export async function getVerifiedSellerSession(sessionToken?: string) {
   if (!sessionToken || !TOKEN.test(sessionToken)) return null;
 
   const { data, error } = await supabase()
     .from("seller_email_claims")
-    .select("normalized_email")
+    .select("normalized_email,session_expires_at")
     .eq("session_digest", tokenDigest(sessionToken))
     .gt("session_expires_at", new Date().toISOString())
-    .maybeSingle<{ normalized_email: string }>();
+    .maybeSingle<{ normalized_email: string; session_expires_at: string }>();
   if (error) throw new Error("Could not check this seller session.");
-  return data?.normalized_email ?? null;
+  return data;
 }
 
 export async function markDirectListingSold(listingId: string, sessionToken?: string): Promise<DirectSaleResult> {

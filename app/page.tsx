@@ -141,7 +141,11 @@ function ListingCard({ listing }: { listing: Listing }) {
         <div className="space-y-0.5 px-2.5 py-2 sm:p-3">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <p className="font-semibold tabular-nums sm:text-lg">{formatPrice(listing.price, listing.currency)}</p>
-            {listing.payment_status === "sold" && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">Sold</span>}
+            {(listing.payment_status === "reserved" || listing.payment_status === "sold") && (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">
+                {listing.payment_status === "reserved" ? "Reserved" : "Sold"}
+              </span>
+            )}
           </div>
           <h3 className="line-clamp-2 text-sm break-words">{listing.title}</h3>
           <ListedTime createdAt={listing.created_at} />

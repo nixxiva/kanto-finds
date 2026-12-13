@@ -111,10 +111,16 @@ export async function getVerifiedSellerSession(sessionToken?: string) {
   return data;
 }
 
-export async function markDirectListingSold(listingId: string, sessionToken?: string): Promise<DirectSaleResult> {
+export async function markDirectListingSold(listingId: string, sessionToken: string, confirmation: "given" | "paid"): Promise<DirectSaleResult> {
   if (!LISTING_ID.test(listingId) || !sessionToken || !TOKEN.test(sessionToken)) return "unavailable";
 
-  const { data, error } = await supabase().rpc("mark_direct_listing_sold", {
+  const client = supabase();
+  const { data: listing, error: lookupError } = await client.from("listings").select("price")
+    .eq("id", listingId).maybeSingle<{ price: number }>();
+  if (lookupError) throw new Error("Could not verify the listing price.");
+  if (!listing || (listing.price === 0 ? "given" : "paid") !== confirmation) return "unavailable";
+
+  const { data, error } = await client.rpc("mark_direct_listing_sold", {
     p_listing_id: listingId,
     p_session_digest: tokenDigest(sessionToken),
   });

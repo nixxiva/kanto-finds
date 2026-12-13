@@ -40,11 +40,12 @@ const notices: Record<string, string> = {
   "select-listings": "Select at least one listing to enable.",
   "listings-error": "We couldn’t enable the selected listings. Check your payment account and try again.",
   "listings-enabled": "Payments enabled for your selected listings.",
-  "confirm-payment": "Confirm that you received payment before marking the listing as sold.",
+  "confirm-handoff": "Check the listing price and confirm the handoff or payment.",
   "sale-unavailable": "This listing is unavailable. Check that your verification session matches its seller email.",
   "sale-reserved": "This listing has a checkout in progress. Wait for it to finish before marking the listing as sold.",
-  "sale-error": "We couldn’t mark this listing as sold. Try again in a moment.",
+  "sale-error": "We couldn’t update this listing. Try again in a moment.",
   "listing-sold": "The listing is marked as sold.",
+  "listing-given": "The listing is marked as given away.",
   "wallet-saved": "Wallet details saved for this listing.",
   "wallet-removed": "Wallet details removed from this listing.",
   "wallet-unavailable": "This listing’s wallet settings are unavailable. Verify its seller email and check the listing status.",
@@ -52,18 +53,15 @@ const notices: Record<string, string> = {
   "wallet-error": "We couldn’t update your wallet details. Try again in a moment.",
 };
 
-async function getWalletEligibleListings(listingIds: string[]) {
-  if (!listingIds.length) return new Set<string>();
+async function getListingPrices(listingIds: string[]): Promise<Map<string, number>> {
+  if (!listingIds.length) return new Map();
 
   const { data, error } = await supabase()
     .from("listings")
-    .select("id")
-    .in("id", listingIds)
-    .eq("currency", "PHP")
-    .eq("payment_status", "available")
-    .gt("price", 0);
-  if (error) throw new Error("Could not load listings eligible for wallet payments.");
-  return new Set(data.map(({ id }) => id));
+    .select("id,price")
+    .in("id", listingIds);
+  if (error) throw new Error("Could not load listing prices.");
+  return new Map(data.map(({ id, price }) => [id, price]));
 }
 
 export default async function ManageListingsPage({
@@ -99,17 +97,14 @@ export default async function ManageListingsPage({
     }
   }
   const seller = email ? await getSellerOnboardingView(email, provider) : null;
-  const sandboxListings = seller?.listings.filter((listing) => listing.currency === "USD") ?? [];
   const walletListings = seller?.listings.filter((listing) => listing.currency === "PHP") ?? [];
-  const availableWalletListingIds = walletListings
-    .filter((listing) => listing.payment_status === "available")
-    .map((listing) => listing.id);
-  const [walletSettingsResult, walletEligibilityResult] = await Promise.allSettled([
+  const [walletSettingsResult, priceResult] = await Promise.allSettled([
     getWalletSettings(walletListings.map((listing) => listing.id)),
-    getWalletEligibleListings(availableWalletListingIds),
+    getListingPrices(seller?.listings.map((listing) => listing.id) ?? []),
   ]);
   const walletSettings = walletSettingsResult.status === "fulfilled" ? walletSettingsResult.value : null;
-  const walletEligibleListings = walletEligibilityResult.status === "fulfilled" ? walletEligibilityResult.value : null;
+  const prices = priceResult.status === "fulfilled" ? priceResult.value : new Map<string, number>();
+  const sandboxListings = seller?.listings.filter((listing) => listing.currency === "USD" && (prices.get(listing.id) ?? 0) > 0) ?? [];
   const ended = notice === "session-ended" || notice === "switch-email";
   const note = typeof notice === "string" && Object.hasOwn(notices, notice) && !(ended && seller) ? notices[notice] : null;
 
@@ -141,30 +136,36 @@ export default async function ManageListingsPage({
               <Button type="submit" name="intent" value="switch" variant="outline">Use another email</Button>
               <Button type="submit" name="intent" value="end" variant="ghost">End session</Button>
             </form>
-            {availableWalletListingIds.length > 0 && (!walletSettings || !walletEligibleListings) && (
+            {prices.size !== seller.listings.length && (
+              <p role="alert" className="text-sm text-muted-foreground">Some listing prices are unavailable. Reload to manage those listings.</p>
+            )}
+            {walletListings.length > 0 && !walletSettings && (
               <p className="text-sm text-muted-foreground">GCash and Maya settings are currently unavailable.</p>
             )}
             {seller.listings.length ? (
               <ul className="divide-y divide-border">
                 {seller.listings.map((listing) => {
                   const settings = walletSettings?.filter((setting) => setting.listingId === listing.id) ?? [];
-                  const canSaveWallet = Boolean(walletSettings && walletEligibleListings?.has(listing.id));
+                  const price = prices.get(listing.id);
+                  const free = price === 0;
+                  const canSaveWallet = walletSettings !== null && listing.currency === "PHP" &&
+                    listing.payment_status === "available" && price !== undefined && price > 0;
                   return (
                     <li key={listing.id} className="grid gap-2 py-3">
                       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                         <Link href={`/item/${listing.id}`} className="font-medium [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
                         <span className="text-sm text-muted-foreground">
-                          {listing.payment_status === "sold" ? "Sold" : listing.payment_status === "reserved" ? "Reserved" : "Available"}
+                          {listing.payment_status === "sold" ? (free ? "Given away" : "Sold") : listing.payment_status === "reserved" ? "Reserved" : "Available"}
                         </span>
                       </div>
-                      {listing.payment_status === "available" && (
+                      {listing.payment_status === "available" && price !== undefined && (
                         <form action={markListingSold} className="grid gap-2">
                           <input type="hidden" name="listing" value={listing.id} />
                           <label className="flex min-h-11 items-center gap-2 text-sm">
-                            <input type="checkbox" name="payment_received" value="yes" required />
-                            I received payment directly from the buyer.
+                            <input type="checkbox" name="confirmation" value={free ? "given" : "paid"} required />
+                            {free ? "I gave this item away for free." : "I received payment directly from the buyer."}
                           </label>
-                          <Button type="submit" variant="outline" className="justify-self-start">Mark as Sold</Button>
+                          <Button type="submit" variant="outline" className="justify-self-start">{free ? "Mark as Given Away" : "Mark as Sold"}</Button>
                         </form>
                       )}
                       {(canSaveWallet || settings.length > 0) && (

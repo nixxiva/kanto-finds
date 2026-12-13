@@ -73,14 +73,15 @@ export async function confirmVerification(form: FormData) {
 export async function markListingSold(form: FormData) {
   const listingId = form.get("listing");
   if (typeof listingId !== "string") redirect(`${CONNECT_PAGE}?notice=sale-unavailable`);
-  if (form.get("payment_received") !== "yes") redirect(`${CONNECT_PAGE}?notice=confirm-payment`);
+  const confirmation = form.get("confirmation");
+  if (confirmation !== "given" && confirmation !== "paid") redirect(`${CONNECT_PAGE}?notice=confirm-handoff`);
 
   const sessionToken = await getSellerSessionToken();
   if (!sessionToken) redirect(`${CONNECT_PAGE}?notice=verify-first`);
 
   let result: Awaited<ReturnType<typeof markDirectListingSold>>;
   try {
-    result = await markDirectListingSold(listingId, sessionToken);
+    result = await markDirectListingSold(listingId, sessionToken, confirmation);
   } catch {
     redirect(`${CONNECT_PAGE}?notice=sale-error`);
   }
@@ -91,7 +92,7 @@ export async function markListingSold(form: FormData) {
     revalidatePath("/");
     revalidatePath(`/item/${listingId}`);
   }
-  redirect(`${CONNECT_PAGE}?notice=listing-sold`);
+  redirect(`${CONNECT_PAGE}?notice=${confirmation === "given" ? "listing-given" : "listing-sold"}`);
 }
 
 export async function updateWalletPayment(form: FormData) {

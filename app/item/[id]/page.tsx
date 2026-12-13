@@ -1,7 +1,7 @@
-import Link from "next/link";
+import { BackToBrowse } from "@/components/catalog-navigation";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, MapPin } from "lucide-react";
+import { MapPin } from "lucide-react";
 import { ListedTime } from "@/components/listed-time";
 import { getListing, getListingPhotoUrls } from "@/lib/server-market";
 import { ListingPhotoGallery } from "@/components/listing-photo-gallery";
@@ -45,9 +45,7 @@ export default async function ListingPage({ params, searchParams }: {
 
   return (
     <main id="main-content" className="mx-auto max-w-6xl px-4 pt-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-5 lg:pb-10 xl:max-w-7xl">
-      <Link href="/" className="inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-[#315646] hover:underline">
-        <ArrowLeft size={17} aria-hidden="true" /> Back to browse
-      </Link>
+      <BackToBrowse key={listing.id} listingId={listing.id} />
 
       <article className="mt-2 grid min-w-0 items-start gap-5 text-[#193f31] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-10 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
         <div className="overflow-hidden rounded-xl border border-[#deddd3] bg-[#f2f6f0] sm:rounded-2xl">

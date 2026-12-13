@@ -7,6 +7,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { ListedTime } from "@/components/listed-time";
+import { CatalogScroll, ListingLink } from "@/components/catalog-navigation";
 import { Button } from "@/components/ui/button";
 import { CATEGORIES, type Listing } from "@/lib/market";
 import { formatPrice } from "@/lib/price";
@@ -132,7 +133,7 @@ function CategoryLinks({ active, keyword }: CategoryNavProps) {
 function ListingCard({ listing }: { listing: Listing }) {
   return (
     <li className="min-w-0">
-      <Link href={`/item/${listing.id}`} className="group block h-full overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-shadow hover:shadow-md">
+      <ListingLink listingId={listing.id}>
         <div className="aspect-square overflow-hidden bg-muted">
           {/* Storage serves the upload directly, so new project URLs need no image host configuration. */}
           <img src={listing.image_url} alt="" loading="lazy" decoding="async" className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.035]" />
@@ -151,7 +152,7 @@ function ListingCard({ listing }: { listing: Listing }) {
             </p>
           )}
         </div>
-      </Link>
+      </ListingLink>
     </li>
   );
 }
@@ -170,6 +171,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
 
   return (
     <main id="main-content" className="mx-auto max-w-7xl px-3.5 pt-3 pb-14 sm:px-5 sm:pt-6">
+      <CatalogScroll />
       <section
         aria-labelledby="marketplace-title"
         className="mb-4 rounded-2xl border border-[#ccdfc8] bg-[linear-gradient(112deg,#edf3e7_0%,#d8ead7_100%)] p-3 sm:mb-5 sm:rounded-[1.375rem] sm:px-7 sm:pt-5 sm:pb-4"

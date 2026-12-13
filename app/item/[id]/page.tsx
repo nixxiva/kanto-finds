@@ -9,8 +9,8 @@ import { formatPrice } from "@/lib/price";
 import { BUYER_CHECKOUT_COOKIE } from "@/lib/checkout-session";
 import { getBuyerCheckoutReceipt, getListingCheckoutState } from "@/lib/server-checkout";
 import { getPayPalCheckoutState } from "@/lib/server-paypal-checkout";
+import { getListingWalletMethods } from "@/lib/server-wallet-payments";
 import { CheckoutControls } from "./checkout-controls";
-import { MessageSellerForm } from "./message-seller-form";
 
 export const dynamic = "force-dynamic";
 
@@ -28,52 +28,65 @@ export default async function ListingPage({ params, searchParams }: {
     if (receipt) redirect(`/item/${listing.id}/checkout/${receipt.id}`);
   }
 
-  const [photos, paypalState] = await Promise.all([
+  const [photos, paypalState, wallets] = await Promise.all([
     getListingPhotoUrls(listing),
     getPayPalCheckoutState(listing.id, buyerToken),
+    listing.currency === "PHP" && listing.payment_status === "available" && listing.price > 0
+      ? getListingWalletMethods(listing.id)
+      : [],
   ]);
   const usePayPal = paypalState.kind !== "hidden";
   const checkoutState = listing.payment_status === "sold"
     ? { kind: "sold" as const }
     : usePayPal ? paypalState : await getListingCheckoutState(listing.id, buyerToken);
+  const canBuy = checkoutState.kind === "buy" ||
+    (checkoutState.kind === "hidden" && listing.payment_status === "available" && listing.price > 0);
+  const price = formatPrice(listing.price, listing.currency);
 
   return (
-    <main id="main-content" className="mx-auto max-w-6xl px-4 pt-3 pb-7 sm:px-8 sm:pt-5 sm:pb-10">
+    <main id="main-content" className="mx-auto max-w-6xl px-4 pt-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-5 lg:pb-10 xl:max-w-7xl">
       <Link href="/" className="inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-[#315646] hover:underline">
         <ArrowLeft size={17} aria-hidden="true" /> Back to browse
       </Link>
 
-      <article className="mt-3 grid min-w-0 items-start gap-6 text-[#193f31] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-10">
-        <div className="overflow-hidden rounded-2xl border border-[#deddd3] bg-[#f2f6f0]">
+      <article className="mt-2 grid min-w-0 items-start gap-5 text-[#193f31] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-10 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+        <div className="overflow-hidden rounded-xl border border-[#deddd3] bg-[#f2f6f0] sm:rounded-2xl">
           <ListingPhotoGallery key={listing.id} urls={photos} title={listing.title} />
         </div>
 
-        <div className="grid min-w-0 gap-6">
-          <header className="grid gap-3">
-            <p className="w-fit rounded-full bg-[#e6f0e7] px-3 py-1 text-sm font-semibold [overflow-wrap:anywhere]">{listing.category}</p>
-            <h1 className="text-2xl leading-tight font-medium tracking-tight [overflow-wrap:anywhere] sm:text-[1.75rem]" style={{ fontFamily: "var(--font-display, Georgia)" }}>
-              {listing.title}
-            </h1>
-            <p className="text-2xl font-semibold">{formatPrice(listing.price, listing.currency)}</p>
-            <CheckoutControls listingId={listing.id} state={checkoutState} notice={checkout} paypal={usePayPal} />
-            <ListedTime createdAt={listing.created_at} />
-            {listing.location && <p className="flex items-start gap-2 text-sm [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{listing.location}</p>}
+        <div className="grid min-w-0 gap-5">
+          <header className="grid gap-2">
+            <p className="w-fit rounded-full bg-[#e6f0e7] px-3 py-1 text-xs font-semibold [overflow-wrap:anywhere]">{listing.category}</p>
+            <div className="lg:flex lg:flex-wrap lg:items-center lg:justify-between lg:gap-x-4 lg:gap-y-3">
+              <div className="grid min-w-0 gap-2 lg:flex-[1_1_9rem]">
+                <h1 className="text-2xl leading-tight font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
+                  {listing.title}
+                </h1>
+                <p className="text-2xl font-bold">{price}</p>
+              </div>
+              <CheckoutControls listingId={listing.id} listingTitle={listing.title} state={checkoutState} notice={checkout} paypal={usePayPal}
+                price={price} canBuy={canBuy} wallets={wallets} />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-[#405849]">
+              <ListedTime createdAt={listing.created_at} />
+              {listing.location && <p className="flex min-w-0 items-start gap-1.5 [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{listing.location}</p>}
+            </div>
           </header>
 
-          <section aria-labelledby="listing-description" className="border-t border-[#deddd3] pt-5">
-            <h2 id="listing-description" className="mb-2 text-lg font-semibold">Description</h2>
+          <section aria-labelledby="listing-description" className="border-t border-[#deddd3] pt-4">
+            <h2 id="listing-description" className="mb-2 font-semibold">Description</h2>
             <p className="whitespace-pre-wrap leading-relaxed text-[#405849] [overflow-wrap:anywhere]">{listing.description}</p>
           </section>
 
-          <section aria-labelledby="listing-seller" className="border-t border-[#deddd3] pt-5">
-            <h2 id="listing-seller" className="mb-2 text-lg font-semibold">Seller email</h2>
-            <p className="text-[#405849] [overflow-wrap:anywhere]">{listing.seller_email}</p>
-            {listing.price > 0 && checkoutState.kind === "hidden" && listing.payment_status !== "reserved" && (
-              <p className="mt-3 text-sm text-[#405849]">Message the seller to ask if they accept GCash or Maya and arrange payment directly.</p>
-            )}
+          <section aria-labelledby="listing-seller" className="border-t border-[#deddd3] pt-4">
+            <div className="flex items-center gap-3">
+              <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-[#d9e8d5] text-lg font-bold">{listing.seller_email.charAt(0).toUpperCase()}</span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold [overflow-wrap:anywhere]">{listing.seller_email}</p>
+                <h2 id="listing-seller" className="text-sm text-muted-foreground">Seller</h2>
+              </div>
+            </div>
           </section>
-
-          <MessageSellerForm listingId={listing.id} />
         </div>
       </article>
     </main>

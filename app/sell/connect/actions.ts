@@ -17,6 +17,9 @@ import {
 import { CONNECT_PAGE, getSellerEmailForPage, getSellerSessionToken, requireSellerOnboardingEnabled, SELLER_SESSION } from "./session";
 import { createPayPalSellerLink, refreshPayPalSeller } from "@/lib/server-paypal-seller";
 import { PayPalSandboxError } from "@/lib/server-paypal";
+import { CHECKOUT_ID_PATTERN } from "@/lib/checkout-session";
+import { removeWalletSettings, saveWalletSettings, WalletInputError } from "@/lib/server-wallet-payments";
+import { WALLET_METHODS } from "@/lib/wallet-payments";
 
 export async function requestVerification(form: FormData) {
   const email = form.get("email");
@@ -75,6 +78,33 @@ export async function markListingSold(form: FormData) {
     revalidatePath(`/item/${listingId}`);
   }
   redirect(`${CONNECT_PAGE}?notice=listing-sold`);
+}
+
+export async function updateWalletPayment(form: FormData) {
+  const listingId = form.get("listing");
+  const method = WALLET_METHODS.find((option) => option === form.get("method"));
+  const operation = form.get("operation");
+  if (typeof listingId !== "string" || !CHECKOUT_ID_PATTERN.test(listingId) || !method ||
+    (operation !== "save" && operation !== "remove")) {
+    redirect(`${CONNECT_PAGE}?notice=wallet-unavailable`);
+  }
+
+  const sessionToken = await getSellerSessionToken();
+  if (!sessionToken) redirect(`${CONNECT_PAGE}?notice=verify-first`);
+
+  let updated: boolean;
+  try {
+    updated = operation === "save"
+      ? await saveWalletSettings(listingId, method, form.get("account-number"), form.get("qr"), sessionToken)
+      : await removeWalletSettings(listingId, method, sessionToken);
+  } catch (error) {
+    const notice = error instanceof WalletInputError ? "wallet-invalid" : "wallet-error";
+    redirect(`${CONNECT_PAGE}?notice=${notice}`);
+  }
+
+  if (!updated) redirect(`${CONNECT_PAGE}?notice=wallet-unavailable`);
+  revalidatePath(`/item/${listingId}`);
+  redirect(`${CONNECT_PAGE}?notice=${operation === "save" ? "wallet-saved" : "wallet-removed"}`);
 }
 
 async function requireVerifiedSeller() {

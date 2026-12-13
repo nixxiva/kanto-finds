@@ -172,7 +172,7 @@ const PHOTO_SIGNATURES = [
   },
 ] as const;
 
-async function readPhoto(value: FormDataEntryValue | null) {
+export async function readPhoto(value: FormDataEntryValue | null) {
   if (typeof value !== "object" || !value?.size) {
     throw new MarketInputError("Choose a listing photo.");
   }

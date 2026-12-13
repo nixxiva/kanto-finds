@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { supabase } from "@/lib/server-market";
 import { refreshPayPalSeller } from "@/lib/server-paypal-seller";
 import {
   getSellerOnboardingView,
   refreshSellerStripeReadiness,
 } from "@/lib/server-seller-onboarding";
+import { getWalletSettings } from "@/lib/server-wallet-payments";
+import { MAX_WALLET_QR_BYTES } from "@/lib/wallet-payments";
 import {
   checkPaymentStatus,
   enableListings,
@@ -14,6 +17,7 @@ import {
   startOnboarding,
 } from "./actions";
 import { getSellerEmailForPage, sellerOnboardingProvider } from "./session";
+import { WalletSettings } from "./wallet-settings";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Manage listings", referrer: "no-referrer" };
@@ -35,7 +39,26 @@ const notices: Record<string, string> = {
   "sale-reserved": "This listing has a checkout in progress. Wait for it to finish before marking the listing as sold.",
   "sale-error": "We couldn’t mark this listing as sold. Try again in a moment.",
   "listing-sold": "The listing is marked as sold.",
+  "wallet-saved": "Wallet details saved for this listing.",
+  "wallet-removed": "Wallet details removed from this listing.",
+  "wallet-unavailable": "This listing’s wallet settings are unavailable. Verify its seller email and check the listing status.",
+  "wallet-invalid": `Enter a Philippine mobile number and upload a JPEG, PNG, or WebP QR image up to ${MAX_WALLET_QR_BYTES / 1024} KB.`,
+  "wallet-error": "We couldn’t update your wallet details. Try again in a moment.",
 };
+
+async function getWalletEligibleListings(listingIds: string[]) {
+  if (!listingIds.length) return new Set<string>();
+
+  const { data, error } = await supabase()
+    .from("listings")
+    .select("id")
+    .in("id", listingIds)
+    .eq("currency", "PHP")
+    .eq("payment_status", "available")
+    .gt("price", 0);
+  if (error) throw new Error("Could not load listings eligible for wallet payments.");
+  return new Set(data.map(({ id }) => id));
+}
 
 export default async function ManageListingsPage({
   searchParams,
@@ -70,6 +93,16 @@ export default async function ManageListingsPage({
   }
   const seller = email ? await getSellerOnboardingView(email, provider) : null;
   const sandboxListings = seller?.listings.filter((listing) => listing.currency === "USD") ?? [];
+  const walletListings = seller?.listings.filter((listing) => listing.currency === "PHP") ?? [];
+  const availableWalletListingIds = walletListings
+    .filter((listing) => listing.payment_status === "available")
+    .map((listing) => listing.id);
+  const [walletSettingsResult, walletEligibilityResult] = await Promise.allSettled([
+    getWalletSettings(walletListings.map((listing) => listing.id)),
+    getWalletEligibleListings(availableWalletListingIds),
+  ]);
+  const walletSettings = walletSettingsResult.status === "fulfilled" ? walletSettingsResult.value : null;
+  const walletEligibleListings = walletEligibilityResult.status === "fulfilled" ? walletEligibilityResult.value : null;
   const note = typeof notice === "string" && Object.hasOwn(notices, notice) ? notices[notice] : null;
 
   return (
@@ -95,28 +128,38 @@ export default async function ManageListingsPage({
           <section aria-labelledby="your-listings" className="grid gap-3 rounded-2xl border border-border bg-card p-5 sm:p-6">
             <h2 id="your-listings" className="text-lg font-semibold">Your listings</h2>
             <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Verified listing email {email}</p>
+            {availableWalletListingIds.length > 0 && (!walletSettings || !walletEligibleListings) && (
+              <p className="text-sm text-muted-foreground">GCash and Maya settings are currently unavailable.</p>
+            )}
             {seller.listings.length ? (
               <ul className="divide-y divide-border">
-                {seller.listings.map((listing) => (
-                  <li key={listing.id} className="grid gap-2 py-3">
-                    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                      <Link href={`/item/${listing.id}`} className="font-medium [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
-                      <span className="text-sm text-muted-foreground">
-                        {listing.payment_status === "sold" ? "Sold" : listing.payment_status === "reserved" ? "Reserved" : "Available"}
-                      </span>
-                    </div>
-                    {listing.payment_status === "available" && (
-                      <form action={markListingSold} className="grid gap-2">
-                        <input type="hidden" name="listing" value={listing.id} />
-                        <label className="flex min-h-11 items-center gap-2 text-sm">
-                          <input type="checkbox" name="payment_received" value="yes" required />
-                          I received payment directly from the buyer.
-                        </label>
-                        <Button type="submit" variant="outline" className="justify-self-start">Mark as Sold</Button>
-                      </form>
-                    )}
-                  </li>
-                ))}
+                {seller.listings.map((listing) => {
+                  const settings = walletSettings?.filter((setting) => setting.listingId === listing.id) ?? [];
+                  const canSaveWallet = Boolean(walletSettings && walletEligibleListings?.has(listing.id));
+                  return (
+                    <li key={listing.id} className="grid gap-2 py-3">
+                      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                        <Link href={`/item/${listing.id}`} className="font-medium [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
+                        <span className="text-sm text-muted-foreground">
+                          {listing.payment_status === "sold" ? "Sold" : listing.payment_status === "reserved" ? "Reserved" : "Available"}
+                        </span>
+                      </div>
+                      {listing.payment_status === "available" && (
+                        <form action={markListingSold} className="grid gap-2">
+                          <input type="hidden" name="listing" value={listing.id} />
+                          <label className="flex min-h-11 items-center gap-2 text-sm">
+                            <input type="checkbox" name="payment_received" value="yes" required />
+                            I received payment directly from the buyer.
+                          </label>
+                          <Button type="submit" variant="outline" className="justify-self-start">Mark as Sold</Button>
+                        </form>
+                      )}
+                      {(canSaveWallet || settings.length > 0) && (
+                        <WalletSettings listingId={listing.id} settings={settings} canSave={canSaveWallet} />
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p className="text-sm text-muted-foreground">No listings match this email.</p>

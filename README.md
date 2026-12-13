@@ -26,11 +26,11 @@ To enable email, set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` to your Brevo API 
 
 ## Close a direct sale
 
-Apply migrations 001 through 004, then run [the direct sales migration](supabase/migrations/005_direct_sales.sql) and [the listing currency migration](supabase/migrations/006_listing_currency.sql). Configure Brevo so sellers can verify their listing email.
+Apply migrations 001 through 006, then run [the wallet payments migration](supabase/migrations/007_wallet_payments.sql). Configure Brevo so sellers can verify their listing email.
 
-1. Use the **Message Seller** form to confirm the amount and arrange a direct GCash or Maya payment. New listings default to Philippine pesos. Earlier listings keep their original USD prices.
-2. After you receive payment in your own wallet, open **Manage listings**. Verify the email on the listing.
-3. For the listing you sold, select **I received payment directly from the buyer** and click **Mark as Sold**. Refresh the public listing to check that it says **Sold**.
+1. In **Manage listings**, verify the listing email. For an available PHP listing with a price, open **GCash and Maya settings** and save the wallet account number and receive QR image for each method you want to offer.
+2. As a buyer, open the listing and select **Buy Now**. Choose an available method to view the account number and QR code, then pay in the wallet app. **Message Seller** is available for questions.
+3. Once the seller confirms receipt in their wallet, they can select **I received payment directly from the buyer** and click **Mark as Sold** in **Manage listings**.
 
 A seller-confirmed sale records the listing status in Supabase. It has no hosted checkout or payment receipt.
 

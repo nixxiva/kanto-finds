@@ -34,6 +34,10 @@ body {
   font-family: var(--font-body);
 }
 
+html:has(#message-seller-dialog[open]) {
+  overflow: hidden;
+}
+
 :focus-visible {
   outline: 2px solid #896019;
   outline-offset: 3px;

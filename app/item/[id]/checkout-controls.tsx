@@ -44,21 +44,17 @@ function CheckoutForm({ listingId, orderId, action, label, paypal, primary = fal
   );
 }
 
-export function CheckoutControls({ listingId, listingTitle, state, notice, paypal, price, canBuy, wallets }: {
+export function CheckoutStatus({ listingId, state, notice, paypal }: {
   listingId: string;
-  listingTitle: string;
   state: CheckoutState;
   notice?: string | string[];
   paypal: boolean;
-  price: string;
-  canBuy: boolean;
-  wallets: WalletMethod[];
 }) {
   const code = typeof notice === "string" ? notice : undefined;
   const message = getNotice(code, state.kind);
 
   return (
-    <div className="lg:max-w-full">
+    <>
       {message && <p role="status" className="mt-3 text-sm text-muted-foreground">{message}</p>}
       {(state.kind === "sold" || state.kind === "busy" || state.kind === "resume") && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -77,14 +73,23 @@ export function CheckoutControls({ listingId, listingTitle, state, notice, paypa
           )}
         </div>
       )}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-[0_-4px_18px_#193f3112] lg:static lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none">
-        <div className={`mx-auto grid max-w-md gap-2 lg:mx-0 lg:w-max lg:max-w-full ${canBuy ? "grid-cols-2" : "grid-cols-1"}`}>
-          {canBuy && (
-            <PaymentPicker listingId={listingId} price={price} wallets={wallets}
-              hosted={state.kind === "buy" ? (paypal ? "paypal" : "stripe") : null} />
-          )}
-          <MessageSellerDialog key={listingId} listingId={listingId} listingTitle={listingTitle} />
-        </div>
+    </>
+  );
+}
+
+export function ListingActions({ listingId, listingTitle, price, canBuy, wallets, hosted }: {
+  listingId: string;
+  listingTitle: string;
+  price: string;
+  canBuy: boolean;
+  wallets: WalletMethod[];
+  hosted: "paypal" | "stripe" | null;
+}) {
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-[0_-4px_18px_#193f3112] lg:static lg:ml-auto lg:max-w-full lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none">
+      <div className={`mx-auto grid max-w-md gap-2 lg:mx-0 lg:w-max lg:max-w-full ${canBuy ? "grid-cols-2" : "grid-cols-1"}`}>
+        {canBuy && <PaymentPicker listingId={listingId} price={price} wallets={wallets} hosted={hosted} />}
+        <MessageSellerDialog key={listingId} listingId={listingId} listingTitle={listingTitle} />
       </div>
     </div>
   );

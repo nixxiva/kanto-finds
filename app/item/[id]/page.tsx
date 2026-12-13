@@ -10,7 +10,7 @@ import { BUYER_CHECKOUT_COOKIE } from "@/lib/checkout-session";
 import { getBuyerCheckoutReceipt, getListingCheckoutState } from "@/lib/server-checkout";
 import { getPayPalCheckoutState } from "@/lib/server-paypal-checkout";
 import { getListingWalletMethods } from "@/lib/server-wallet-payments";
-import { CheckoutControls } from "./checkout-controls";
+import { CheckoutStatus, ListingActions } from "./checkout-controls";
 
 export const dynamic = "force-dynamic";
 
@@ -56,17 +56,16 @@ export default async function ListingPage({ params, searchParams }: {
 
         <div className="grid min-w-0 gap-5">
           <header className="grid gap-2">
-            <p className="w-fit rounded-full bg-[#e6f0e7] px-3 py-1 text-xs font-semibold [overflow-wrap:anywhere]">{listing.category}</p>
-            <div className="lg:flex lg:flex-wrap lg:items-center lg:justify-between lg:gap-x-4 lg:gap-y-3">
-              <div className="grid min-w-0 gap-2 lg:flex-[1_1_9rem]">
-                <h1 className="text-2xl leading-tight font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
-                  {listing.title}
-                </h1>
-                <p className="text-2xl font-bold">{price}</p>
-              </div>
-              <CheckoutControls listingId={listing.id} listingTitle={listing.title} state={checkoutState} notice={checkout} paypal={usePayPal}
-                price={price} canBuy={canBuy} wallets={wallets} />
+            <div className="lg:flex lg:flex-wrap lg:items-center lg:gap-x-3 lg:gap-y-2">
+              <p className="w-fit rounded-full bg-[#e6f0e7] px-3 py-1 text-xs font-semibold [overflow-wrap:anywhere]">{listing.category}</p>
+              <ListingActions listingId={listing.id} listingTitle={listing.title} price={price} canBuy={canBuy}
+                wallets={wallets} hosted={checkoutState.kind === "buy" ? (usePayPal ? "paypal" : "stripe") : null} />
             </div>
+            <h1 className="text-2xl leading-tight font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
+              {listing.title}
+            </h1>
+            <p className="text-2xl font-bold">{price}</p>
+            <CheckoutStatus listingId={listing.id} state={checkoutState} notice={checkout} paypal={usePayPal} />
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-[#405849]">
               <ListedTime createdAt={listing.created_at} />
               {listing.location && <p className="flex min-w-0 items-start gap-1.5 [overflow-wrap:anywhere]"><MapPin size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{listing.location}</p>}

@@ -1,10 +1,10 @@
 "use server";
 
-import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { CHECKOUT_ID_PATTERN } from "@/lib/checkout-session";
-import { MarketInputError, parseListingDetails, supabase } from "@/lib/server-market";
+import { MarketInputError } from "@/lib/server-market";
+import { editListing } from "@/lib/server-listing-edits";
 import { CONNECT_PAGE, getSellerSessionToken } from "../../session";
 
 const failure = "We couldn’t save your changes. Please try again.";
@@ -21,20 +21,7 @@ export async function saveListingEdits(_state: { error: string }, form: FormData
   }
 
   try {
-    const fields = parseListingDetails(form);
-    const { data, error } = await supabase().rpc("edit_listing", {
-      p_listing_id: id,
-      p_session_digest: createHash("sha256").update(token).digest("hex"),
-      // Keep Postgres timestamp precision when comparing concurrent edits.
-      p_expected_updated_at: version,
-      p_title: fields.title,
-      p_description: fields.description,
-      p_price: fields.price,
-      p_category: fields.category,
-      p_location: fields.location,
-    });
-    if (error) return { error: failure };
-    switch (data) {
+    switch (await editListing(id, version, token, form)) {
       case "saved": break;
       case "conflict": return { error: "This listing changed in another tab. Copy your edits and reload to see the latest version." };
       case "remove_wallets": return { error: "Remove the wallet details in Manage listings before making this item free." };

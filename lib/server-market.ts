@@ -10,7 +10,7 @@ import {
   MAX_PHOTO_BYTES,
 } from "@/lib/market";
 
-const PHOTO_BUCKET = "listing-images";
+export const PHOTO_BUCKET = "listing-images";
 const LISTING_COLUMNS =
   "id,title,description,price,category,seller_email,image_url,location,created_at,updated_at";
 const LISTING_STATUS_COLUMNS = `${LISTING_COLUMNS},payment_status`;
@@ -42,12 +42,12 @@ export function supabase() {
   });
 }
 
-function listingProjection() {
+function listingProjection(projections = LISTING_PROJECTIONS) {
   let index = 0;
   return async function read<T extends { error: { code: string } | null }>(query: (columns: string) => PromiseLike<T>) {
-    let result = await query(LISTING_PROJECTIONS[index]);
-    while (result.error?.code === "42703" && index < LISTING_PROJECTIONS.length - 1) {
-      result = await query(LISTING_PROJECTIONS[++index]);
+    let result = await query(projections[index]);
+    while (result.error?.code === "42703" && index < projections.length - 1) {
+      result = await query(projections[++index]);
     }
     return result;
   };
@@ -89,7 +89,8 @@ export async function getListing(id: string): Promise<Listing | null> {
   if (!UUID.test(id)) return null;
 
   const client = supabase();
-  const { data, error } = await listingProjection()((columns) =>
+  const read = listingProjection([`${LISTING_STATUS_COLUMNS},currency,photo_urls`, ...LISTING_PROJECTIONS]);
+  const { data, error } = await read((columns) =>
     client.from("listings").select(columns).eq("id", id).maybeSingle<Listing>(),
   );
   if (error) throw new Error("Could not load listing.");
@@ -97,6 +98,17 @@ export async function getListing(id: string): Promise<Listing | null> {
 }
 
 export async function getListingPhotoUrls(listing: Listing): Promise<string[]> {
+  return (await loadGallery(listing)) ?? [listing.image_url];
+}
+
+export async function getEditablePhotos(listing: Listing) {
+  // Never turn a missing migration or failed legacy lookup into a one-photo edit.
+  if (listing.photo_urls === undefined) return null;
+  return loadGallery(listing);
+}
+
+async function loadGallery(listing: Listing): Promise<string[] | null> {
+  if (listing.photo_urls) return listing.photo_urls;
   const cover = listing.image_url;
   if (!cover.includes(`/${PHOTO_BUCKET}/${listing.id}/`)) return [cover];
 
@@ -107,7 +119,7 @@ export async function getListingPhotoUrls(listing: Listing): Promise<string[]> {
   });
   if (error) {
     console.error("Could not load additional listing photos.");
-    return [cover];
+    return null;
   }
   const angles = data.filter((entry) => /^[23]\.(jpg|png|webp)$/.test(entry.name));
   return [cover, ...angles.map(({ name }) => bucket.getPublicUrl(`${listing.id}/${name}`).data.publicUrl)];

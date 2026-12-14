@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { getListing } from "@/lib/server-market";
+import { getEditablePhotos, getListing } from "@/lib/server-market";
 import { CONNECT_PAGE, getSellerSession } from "../../session";
 import { SellerSessionSync } from "../../seller-session-sync";
 import { EditListingForm } from "./edit-listing-form";
@@ -26,7 +26,7 @@ export default async function EditListingPage({ params }: { params: Promise<{ id
         <ArrowLeft size={17} aria-hidden="true" /> Manage listings
       </Link>
       <h1 className="my-4 text-2xl font-bold tracking-tight sm:text-3xl">Edit listing</h1>
-      <EditListingForm key={listing.id} listing={listing} />
+      <EditListingForm key={listing.id} listing={listing} photos={await getEditablePhotos(listing)} />
     </main>
   );
 }

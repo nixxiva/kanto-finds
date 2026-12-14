@@ -22,6 +22,7 @@ export type Listing = {
   category: string;
   seller_email: string;
   image_url: string;
+  photo_urls?: string[] | null;
   location: string | null;
   created_at: string;
   updated_at: string;

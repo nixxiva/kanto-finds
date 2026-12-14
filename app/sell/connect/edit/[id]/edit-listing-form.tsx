@@ -5,12 +5,21 @@ import { useActionState, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { CATEGORIES, type Listing } from "@/lib/market";
 import { saveListingEdits } from "./actions";
+import { PhotoEditor, appendPhotoChanges, type DraftPhoto } from "./photo-editor";
 
 const labelClass = "grid min-w-0 gap-1.5 text-sm font-medium";
 const fieldClass = "min-h-11 w-full min-w-0 rounded-lg border border-[#cccfc3] bg-white px-3 py-2 text-base font-normal text-primary";
 
-export function EditListingForm({ listing }: { listing: Listing }) {
-  const [state, save, pending] = useActionState(saveListingEdits, { error: "" });
+export function EditListingForm({ listing, photos }: { listing: Listing; photos: string[] | null }) {
+  const [gallery, setGallery] = useState<DraftPhoto[]>(() => (photos ?? []).map((url, original) => ({ url, original })));
+  const [state, save, pending] = useActionState(async (previous: { error: string }, form: FormData) => {
+    try {
+      if (photos) await appendPhotoChanges(form, gallery, photos.length);
+    } catch {
+      return { error: "We couldn’t prepare your photos. Try smaller JPEG, PNG, or WebP files." };
+    }
+    return saveListingEdits(previous, form);
+  }, { error: "" });
   const [draft, setDraft] = useState(() => ({
     updated_at: listing.updated_at,
     title: listing.title,
@@ -29,15 +38,13 @@ export function EditListingForm({ listing }: { listing: Listing }) {
     <form action={save} aria-busy={pending} className="mt-5 grid gap-4 rounded-2xl border border-border bg-card p-4 sm:p-6">
       <input type="hidden" name="listing" value={listing.id} />
       <input type="hidden" name="updated_at" value={draft.updated_at} />
-      <div className="flex min-w-0 items-center gap-3 border-b border-border pb-4">
-        <img src={listing.image_url} alt="Listing cover" className="size-16 shrink-0 rounded-xl bg-muted object-cover" />
-        <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">Current listing</p>
-          <p className="line-clamp-2 font-semibold [overflow-wrap:anywhere]">{listing.title}</p>
-        </div>
-      </div>
-
       <fieldset disabled={pending} className="grid min-w-0 gap-4">
+        {photos ? <PhotoEditor photos={gallery} onChange={setGallery} /> : (
+          <div className="flex items-center gap-3 text-sm text-muted-foreground">
+            <img src={listing.image_url} alt="Listing cover" className="size-16 rounded-xl object-cover" />
+            Photo editing is temporarily unavailable.
+          </div>
+        )}
         <label className={labelClass}>
           Title
           <input name="title" required maxLength={255} value={draft.title} onChange={changeField} className={fieldClass} />

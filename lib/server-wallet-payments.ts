@@ -64,16 +64,16 @@ export async function getWalletSettings(listingIds: string[]): Promise<{
 
 export async function getListingWalletDetails(listingId: string, method: WalletMethod): Promise<WalletDetails | null> {
   const { data, error } = await supabase().from(TABLE)
-    .select("account_number,qr_base64,qr_mime,listings!inner(id)")
+    .select("account_number,qr_base64,qr_mime,listings!inner(price)")
     .eq("listing_id", listingId)
     .eq("method", method)
     .eq("listings.currency", "PHP")
     .eq("listings.payment_status", "available")
     .gt("listings.price", 0)
-    .maybeSingle<{ account_number: string; qr_base64: string; qr_mime: string }>();
+    .maybeSingle<{ account_number: string; qr_base64: string; qr_mime: string; listings: { price: number } }>();
   if (error && migrationMissing(error.code)) return null;
   if (error) throw new Error("Could not load wallet payment details.");
-  return data ? { accountNumber: data.account_number, qrSrc: `data:${data.qr_mime};base64,${data.qr_base64}` } : null;
+  return data ? { price: data.listings.price, accountNumber: data.account_number, qrSrc: `data:${data.qr_mime};base64,${data.qr_base64}` } : null;
 }
 
 async function writeWalletSettings(

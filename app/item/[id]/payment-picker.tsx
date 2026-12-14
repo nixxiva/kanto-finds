@@ -3,11 +3,12 @@
 import { useRef, useState } from "react";
 import { CreditCard, Smartphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { formatPrice } from "@/lib/price";
 import { WALLET_LABELS, WALLET_METHODS, type WalletDetails, type WalletMethod } from "@/lib/wallet-payments";
 import { buyListing } from "./checkout-actions";
 
 type WalletChoice =
-  | { method: WalletMethod; status: "loading" | "unavailable" | "error" }
+  | { method: WalletMethod; status: "loading" | "unavailable" | "error" | "changed" }
   | { method: WalletMethod; status: "ready"; details: WalletDetails };
 
 export function PaymentPicker({ listingId, price, wallets, hosted }: {
@@ -43,7 +44,12 @@ export function PaymentPicker({ listingId, price, wallets, hosted }: {
       }
       if (!response.ok) throw new Error("Could not load payment details.");
       const details: WalletDetails = await response.json();
-      if (!controller.signal.aborted) setChoice({ method, status: "ready", details });
+      if (controller.signal.aborted) return;
+      if (formatPrice(details.price, "PHP") !== price) {
+        setChoice({ method, status: "changed" });
+        return;
+      }
+      setChoice({ method, status: "ready", details });
     } catch {
       if (!controller.signal.aborted) setChoice({ method, status: "error" });
     }
@@ -95,6 +101,7 @@ export function PaymentPicker({ listingId, price, wallets, hosted }: {
           )}
         </div>
         {choice?.status === "loading" && <p className="mt-4 text-sm" role="status">Loading payment details…</p>}
+        {choice?.status === "changed" && <p className="mt-4 text-sm" role="alert">The price changed. Refresh this listing before paying.</p>}
         {choice?.status === "unavailable" && <p className="mt-4 text-sm" role="status">This payment option is no longer available.</p>}
         {choice?.status === "error" && <p className="mt-4 text-sm" role="alert">Couldn’t load the payment details. Select the method again to retry.</p>}
         {choice?.status === "ready" && (

@@ -129,22 +129,18 @@ export function emailAddress(value: unknown): string {
   return email;
 }
 
-function parseListing(form: FormData): ListingFields {
+export function parseListingDetails(form: FormData) {
   const title = requiredText(form.get("title"), "Title", 255);
   const description = requiredText(form.get("description"), "Description", 5000);
   const category = form.get("category");
   const amount = form.get("price");
   const location = form.get("location");
-  const currency = form.get("currency");
 
   if (typeof category !== "string" || !CATEGORIES.some((entry) => entry === category)) {
     throw new MarketInputError("Choose a category.");
   }
   if (typeof amount !== "string" || !/^\d{1,8}(?:\.\d{1,2})?$/.test(amount.trim())) {
     throw new MarketInputError("Enter a valid price with up to two decimal places.");
-  }
-  if (currency !== null && currency !== "PHP" && currency !== "USD") {
-    throw new MarketInputError("Choose PHP or USD for your listing.");
   }
   if (location !== null && (typeof location !== "string" || location.length > 255 || location.includes("\0"))) {
     throw new MarketInputError("Location must contain at most 255 characters.");
@@ -155,8 +151,19 @@ function parseListing(form: FormData): ListingFields {
     description,
     price: Number(amount.trim()),
     category,
-    seller_email: emailAddress(form.get("seller_email")),
     location: location?.trim() || null,
+  };
+}
+
+function parseListing(form: FormData): ListingFields {
+  const details = parseListingDetails(form);
+  const currency = form.get("currency");
+  if (currency !== null && currency !== "PHP" && currency !== "USD") {
+    throw new MarketInputError("Choose PHP or USD for your listing.");
+  }
+  return {
+    ...details,
+    seller_email: emailAddress(form.get("seller_email")),
     ...(currency === "PHP" ? { currency } : {}),
   };
 }

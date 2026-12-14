@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Pencil } from "lucide-react";
+import { formatPrice } from "@/lib/price";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/lib/server-market";
 import { refreshPayPalSeller } from "@/lib/server-paypal-seller";
@@ -25,6 +27,8 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Manage listings", referrer: "no-referrer" };
 
 const notices: Record<string, string> = {
+  "listing-updated": "Changes saved. Your listing is up to date.",
+  "edit-unavailable": "You can only edit your own available listings.",
   "session-ended": "Your seller session has ended.",
   "switch-email": "Your previous session has ended. Verify another listing email to continue.",
   "end-error": "Your session is still active. Try ending it again before leaving this device.",
@@ -155,9 +159,17 @@ export default async function ManageListingsPage({
                       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                         <Link href={`/item/${listing.id}`} className="font-medium [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
                         <span className="text-sm text-muted-foreground">
+                          {price !== undefined && <>{formatPrice(price, listing.currency)} · </>}
                           {listing.payment_status === "sold" ? (free ? "Given away" : "Sold") : listing.payment_status === "reserved" ? "Reserved" : "Available"}
                         </span>
                       </div>
+                      {listing.payment_status === "available" && (
+                        <Link href={`/sell/connect/edit/${listing.id}`} prefetch={false}
+                          className="inline-flex min-h-11 items-center gap-2 justify-self-start rounded-lg text-sm font-semibold text-primary hover:underline">
+                          <Pencil className="size-4" aria-hidden="true" /> Edit listing
+                          <span className="sr-only"> {listing.title}</span>
+                        </Link>
+                      )}
                       {listing.payment_status === "available" && price !== undefined && (
                         <form action={markListingSold} className="grid gap-2">
                           <input type="hidden" name="listing" value={listing.id} />

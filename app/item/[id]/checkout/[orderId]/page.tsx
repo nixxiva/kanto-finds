@@ -7,16 +7,16 @@ import { formatPrice } from "@/lib/price";
 import { getBuyerCheckoutReceipt } from "@/lib/server-checkout";
 import { getListing } from "@/lib/server-market";
 import { paypalPaymentAvailability } from "@/lib/server-paypal";
-import { completePayPalPayment } from "../../checkout-actions";
+import { completePayPalPayment, refreshPayPalPayment } from "../../checkout-actions";
 
 const receiptContent = {
   pending: { title: "Payment confirmation pending", description: "Refresh this page in a moment to check your order." },
   paid: { title: "Payment confirmed", description: "Your order is recorded and the listing is marked Sold." },
-  released: { title: "Checkout canceled", description: "This checkout is closed." },
+  released: { title: "Checkout closed", description: "This order was canceled or declined. No payment was recorded." },
 };
 
 const paypalNotices: Record<string, string> = {
-  "confirmation-pending": "PayPal confirmation is pending. Refresh this page in a moment.",
+  "confirmation-pending": "PayPal confirmation is pending. Select Refresh status in a moment.",
   "try-again": "Checkout couldn’t finish. Try again in a moment.",
   "needs-review": "This checkout needs review. Check its status before starting a new order.",
   "in-progress": "PayPal is still processing this checkout.",
@@ -46,7 +46,7 @@ export default async function CheckoutReceiptPage({ params, searchParams }: {
       <section className="grid gap-4 rounded-2xl border bg-card p-6 sm:p-8" aria-labelledby="receipt-status">
         <h1 id="receipt-status" className="text-2xl font-semibold">{title}</h1>
         <p className="text-muted-foreground">
-          {pendingPayPal ? "Complete your PayPal sandbox purchase, then refresh to check the payment." : description}
+          {pendingPayPal ? "Complete your PayPal sandbox purchase once. Use Refresh status to check it without sending another payment." : description}
         </p>
         {notice && <p role="status" className="text-muted-foreground">{notice}</p>}
         <div className="min-w-0 border-t pt-4">
@@ -62,7 +62,13 @@ export default async function CheckoutReceiptPage({ params, searchParams }: {
             </form>
           )}
           {receipt.status === "pending" && (
-            <form method="get">
+            <form action={pendingPayPal ? refreshPayPalPayment : undefined}>
+              {pendingPayPal && (
+                <>
+                  <input type="hidden" name="listing" value={id} />
+                  <input type="hidden" name="order" value={orderId} />
+                </>
+              )}
               <Button type="submit" variant={pendingPayPal ? "outline" : "default"}>Refresh status</Button>
             </form>
           )}

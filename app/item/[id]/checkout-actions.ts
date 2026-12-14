@@ -12,7 +12,7 @@ import {
 } from "@/lib/server-checkout";
 import {
   cancelPayPalCheckout,
-  capturePayPalCheckout,
+  updatePayPalCheckout,
   checkPayPalCheckoutAvailability,
   startPayPalCheckout,
 } from "@/lib/server-paypal-checkout";
@@ -82,6 +82,14 @@ export async function checkCheckoutAvailability(form: FormData) {
 }
 
 export async function completePayPalPayment(form: FormData) {
+  return paypalPaymentAction(form, "capture");
+}
+
+export async function refreshPayPalPayment(form: FormData) {
+  return paypalPaymentAction(form, "refresh");
+}
+
+async function paypalPaymentAction(form: FormData, operation: "capture" | "refresh") {
   const id = idFromForm(form, "listing");
   const orderId = idFromForm(form, "order");
   const buyer = (await cookies()).get(BUYER_CHECKOUT_COOKIE)?.value;
@@ -89,9 +97,9 @@ export async function completePayPalPayment(form: FormData) {
   if (!buyer) redirect(`/item/${id}?checkout=retry-browser`);
 
   try {
-    await capturePayPalCheckout(id, buyer, orderId);
+    await updatePayPalCheckout(id, buyer, orderId, operation);
   } catch (error) {
-    redirect(`${receipt}?checkout=${checkoutError("capture", error)}`);
+    redirect(`${receipt}?checkout=${checkoutError(operation, error)}`);
   }
   redirect(`${receipt}?checkout=confirmation-pending`);
 }

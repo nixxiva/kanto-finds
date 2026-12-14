@@ -301,12 +301,20 @@ export async function cancelPayPalCheckout(listingId: string, buyerToken: string
 }
 
 export async function checkPayPalCheckoutAvailability(listingId: string) {
-  checkoutConfig();
+  const config = checkoutConfig();
   if (!CHECKOUT_ID_PATTERN.test(listingId)) throw new CheckoutInputError("unavailable");
-  await releaseExpiredAttempt(supabase(), listingId);
+  const client = supabase();
+  const attempt = await findAttempt(client, "listing_id", listingId);
+  if (attempt?.paypal_capture_started_at) {
+    await reconcilePayPalOrder(config, client, attempt);
+  } else {
+    await releaseExpiredAttempt(client, listingId);
+  }
 }
 
-export async function capturePayPalCheckout(listingId: string, buyerToken: string, orderId: string) {
+export async function updatePayPalCheckout(
+  listingId: string, buyerToken: string, orderId: string, operation: "capture" | "refresh",
+) {
   const config = checkoutConfig();
   const digest = buyerDigest(buyerToken);
   if (!digest || !CHECKOUT_ID_PATTERN.test(listingId) || !CHECKOUT_ID_PATTERN.test(orderId)) {
@@ -317,11 +325,18 @@ export async function capturePayPalCheckout(listingId: string, buyerToken: strin
   const attempt = orderForBuyer(saved?.listing_id === listingId ? saved : null, digest);
   if (attempt.status === "paid") return;
   if (attempt.status !== "pending") throw new CheckoutInputError("checkout-changed");
+  if (operation === "refresh") {
+    if (attempt.paypal_capture_started_at) await reconcilePayPalOrder(config, client, attempt);
+    return;
+  }
   const path = orderPath(attempt.paypal_order_id);
   const sellerId = attempt.paypal_merchant_id;
   const order = await paypalRequest<Order>(config, path, { sellerId });
+  if (order.status === "COMPLETED") {
+    await verifyPayPalOutcome(config, client, attempt, order);
+    return;
+  }
   validateOrder(config, attempt, order);
-  if (order.status === "COMPLETED") return;
   if (order.status !== "APPROVED") throw new CheckoutInputError("try-again");
 
   const { data: claim, error } = await client.rpc("claim_paypal_capture", {
@@ -337,41 +352,78 @@ export async function capturePayPalCheckout(listingId: string, buyerToken: strin
     throw new CheckoutInputError("needs-review");
   }
   await paypalRequest(config, `${path}/capture`, { method: "POST", sellerId, requestId: `${attempt.id}-c`, body: {} });
+  await reconcilePayPalOrder(config, client, claim);
 }
 
-export async function settlePayPalCapture(event: unknown): Promise<"settled" | "ignored"> {
+export async function settlePayPalCapture(event: unknown) {
   const verified = event as { event_type?: string; resource_type?: string; resource?: Capture } | null;
-  if (verified?.event_type !== "PAYMENT.CAPTURE.COMPLETED" || verified.resource_type !== "capture") return "ignored";
+  if (verified?.resource_type !== "capture" ||
+      (verified.event_type !== "PAYMENT.CAPTURE.COMPLETED" && verified.event_type !== "PAYMENT.CAPTURE.DECLINED")) return "ignored";
+  const declined = verified.event_type === "PAYMENT.CAPTURE.DECLINED";
   const snapshot = verified.resource;
   const orderId = snapshot?.supplementary_data?.related_ids?.order_id;
   const captureId = snapshot?.id;
   if (typeof orderId !== "string" || !PROVIDER_ID.test(orderId) ||
-      typeof captureId !== "string" || !PROVIDER_ID.test(captureId) || snapshot?.status !== "COMPLETED") return "ignored";
+      typeof captureId !== "string" || !PROVIDER_ID.test(captureId) ||
+      snapshot?.status !== (declined ? "DECLINED" : "COMPLETED")) return "ignored";
 
   const client = supabase();
   const attempt = await findAttempt(client, "paypal_order_id", orderId);
   if (!attempt) return "ignored";
+  if (declined && attempt.status === "released") return "ignored";
   if (attempt.status === "paid" && attempt.paypal_capture_id === captureId) return "settled";
   if (attempt.status !== "pending" || !attempt.paypal_capture_started_at) throw new CheckoutInputError("needs-review");
   const config = getPayPalSandboxConfig();
   if (!config) throw new Error("PayPal sandbox configuration is missing.");
-  const sellerId = attempt.paypal_merchant_id;
-  const [order, capture] = await Promise.all([
-    paypalRequest<Order>(config, orderPath(attempt.paypal_order_id), { sellerId }),
-    paypalRequest<Capture>(config, `/v2/payments/captures/${captureId}`, { sellerId }),
-  ]);
+  return reconcilePayPalOrder(config, client, attempt, { captureId, declined });
+}
+
+type CaptureEvent = { captureId: string; declined: boolean };
+
+async function reconcilePayPalOrder(config: PayPalSandboxConfig, client: Database, attempt: Attempt, event?: CaptureEvent) {
+  const order = await paypalRequest<Order>(config, orderPath(attempt.paypal_order_id), { sellerId: attempt.paypal_merchant_id });
+  return verifyPayPalOutcome(config, client, attempt, order, event);
+}
+
+async function verifyPayPalOutcome(config: PayPalSandboxConfig, client: Database, attempt: Attempt, order: Order, event?: CaptureEvent) {
   const unit = validateOrder(config, attempt, order);
+  if (!attempt.paypal_capture_started_at) throw new CheckoutInputError("needs-review");
+  if (order.status !== "COMPLETED") throw new CheckoutInputError("confirmation-pending");
   const captures = unit.payments?.captures;
-  const breakdown = capture.seller_receivable_breakdown;
-  const fees = breakdown?.platform_fees;
-  const amount = readMoney(capture.amount);
-  const fee = Array.isArray(fees) && fees.length === 1 ? readMoney(fees[0]?.amount) : null;
-  // PayPal can omit corroborating fields. The seller-scoped order must still contain this exact capture ID.
-  if (order.status !== "COMPLETED" || !Array.isArray(captures) || captures.length !== 1 || captures[0]?.id !== captureId ||
-      capture.id !== captureId || capture.status !== "COMPLETED" || capture.final_capture !== true ||
+  const summary = Array.isArray(captures) && captures.length === 1 ? captures[0] : null;
+  const captureId = summary?.id;
+  if (typeof captureId !== "string" || !PROVIDER_ID.test(captureId) || (event && event.captureId !== captureId)) {
+    throw new CheckoutInputError("needs-review");
+  }
+  const sellerId = attempt.paypal_merchant_id;
+  const orderId = order.id;
+  const capture = await paypalRequest<Capture>(config, `/v2/payments/captures/${captureId}`, { sellerId });
+  if (capture.id !== captureId || capture.final_capture !== true || summary?.final_capture === false ||
+      !agreesWhenReported(summary?.supplementary_data?.related_ids?.order_id, orderId) ||
+      !agreesWhenReported(summary?.payee?.merchant_id, sellerId) ||
+      (summary?.amount !== undefined && readMoney(summary.amount) !== attempt.amount_cents) ||
       !agreesWhenReported(capture.supplementary_data?.related_ids?.order_id, orderId) ||
       !agreesWhenReported(capture.payee?.merchant_id, sellerId) ||
-      amount === null || amount !== attempt.amount_cents || readMoney(breakdown?.gross_amount) !== amount ||
+      readMoney(capture.amount) !== attempt.amount_cents) {
+    throw new CheckoutInputError("needs-review");
+  }
+  if (capture.status === "DECLINED" && summary?.status === "DECLINED" && summary.final_capture === true &&
+      readMoney(summary.amount) === attempt.amount_cents && event?.declined !== false) {
+    const { data, error } = await client.rpc("release_declined_paypal_checkout", {
+      p_order_id: attempt.id, p_paypal_order_id: orderId, p_paypal_merchant_id: sellerId,
+      p_amount_cents: attempt.amount_cents, p_capture_id: captureId,
+    });
+    if (error || data !== true) throw new CheckoutInputError("needs-review");
+    return "released";
+  }
+  if (capture.status === "PENDING") throw new CheckoutInputError("confirmation-pending");
+  const breakdown = capture.seller_receivable_breakdown;
+  const fees = breakdown?.platform_fees;
+  const amount = attempt.amount_cents;
+  const fee = Array.isArray(fees) && fees.length === 1 ? readMoney(fees[0]?.amount) : null;
+  // PayPal can omit corroborating fields. The seller-scoped order must still contain this exact capture ID.
+  if (capture.status !== "COMPLETED" || event?.declined || !agreesWhenReported(summary?.status, "COMPLETED") ||
+      readMoney(breakdown?.gross_amount) !== amount ||
       fee === null || fee !== attempt.application_fee_cents ||
       !agreesWhenReported(fees?.[0]?.payee?.merchant_id, config.partnerMerchantId)) {
     throw new CheckoutInputError("needs-review");

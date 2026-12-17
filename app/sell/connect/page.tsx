@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Pencil } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil } from "lucide-react";
+import type { Listing } from "@/lib/market";
 import { formatPrice } from "@/lib/price";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/lib/server-market";
@@ -22,11 +23,17 @@ import {
 import { getSellerSession, sellerOnboardingProvider } from "./session";
 import { SellerSessionSync } from "./seller-session-sync";
 import { WalletSettings } from "./wallet-settings";
+import { setListingArchived } from "./archive-actions";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Manage listings", referrer: "no-referrer" };
 
 const notices: Record<string, string> = {
+  "listing-archived": "Listing archived. You can restore it here anytime.",
+  "listing-restored": "Listing restored. Shoppers can find it again using the same link.",
+  "archive-conflict": "This listing changed. Check its latest details before trying again.",
+  "archive-error": "We couldn’t confirm the change. Refresh to check the listing status.",
+  "archive-unavailable": "Check your verified email and listing status. Only available listings can be archived.",
   "listing-updated": "Changes saved. Your listing is up to date.",
   "edit-unavailable": "You can only edit your own available listings.",
   "session-ended": "Your seller session has ended.",
@@ -57,15 +64,17 @@ const notices: Record<string, string> = {
   "wallet-error": "We couldn’t update your wallet details. Try again in a moment.",
 };
 
-async function getListingPrices(listingIds: string[]): Promise<Map<string, number>> {
+type ListingDetails = Pick<Listing, "price" | "updated_at" | "payment_status">;
+
+async function getListingDetails(listingIds: string[]): Promise<Map<string, ListingDetails>> {
   if (!listingIds.length) return new Map();
 
   const { data, error } = await supabase()
     .from("listings")
-    .select("id,price")
+    .select("id,price,updated_at,payment_status")
     .in("id", listingIds);
-  if (error) throw new Error("Could not load listing prices.");
-  return new Map(data.map(({ id, price }) => [id, price]));
+  if (error) throw new Error("Could not load listing details.");
+  return new Map(data.map(({ id, ...details }) => [id, details]));
 }
 
 export default async function ManageListingsPage({
@@ -101,14 +110,20 @@ export default async function ManageListingsPage({
     }
   }
   const seller = email ? await getSellerOnboardingView(email, provider) : null;
-  const walletListings = seller?.listings.filter((listing) => listing.currency === "PHP") ?? [];
-  const [walletSettingsResult, priceResult] = await Promise.allSettled([
+  const visibleListings = seller?.listings.filter((listing) => listing.payment_status !== "archived") ?? [];
+  const walletListings = visibleListings.filter((listing) => listing.currency === "PHP");
+  const [walletSettingsResult, detailsResult] = await Promise.allSettled([
     getWalletSettings(walletListings.map((listing) => listing.id)),
-    getListingPrices(seller?.listings.map((listing) => listing.id) ?? []),
+    getListingDetails(seller?.listings.map((listing) => listing.id) ?? []),
   ]);
   const walletSettings = walletSettingsResult.status === "fulfilled" ? walletSettingsResult.value : null;
-  const prices = priceResult.status === "fulfilled" ? priceResult.value : new Map<string, number>();
-  const sandboxListings = seller?.listings.filter((listing) => listing.currency === "USD" && (prices.get(listing.id) ?? 0) > 0) ?? [];
+  const details = detailsResult.status === "fulfilled" ? detailsResult.value : new Map<string, ListingDetails>();
+  const listings = seller?.listings.map((listing) => ({
+    ...listing,
+    payment_status: details.get(listing.id)?.payment_status ?? listing.payment_status,
+  })) ?? [];
+  const sandboxListings = listings.filter((listing) => listing.payment_status !== "archived" &&
+    listing.currency === "USD" && (details.get(listing.id)?.price ?? 0) > 0);
   const ended = notice === "session-ended" || notice === "switch-email";
   const note = typeof notice === "string" && Object.hasOwn(notices, notice) && !(ended && seller) ? notices[notice] : null;
 
@@ -140,37 +155,67 @@ export default async function ManageListingsPage({
               <Button type="submit" name="intent" value="switch" variant="outline">Use another email</Button>
               <Button type="submit" name="intent" value="end" variant="ghost">End session</Button>
             </form>
-            {prices.size !== seller.listings.length && (
-              <p role="alert" className="text-sm text-muted-foreground">Some listing prices are unavailable. Reload to manage those listings.</p>
+            {details.size !== seller.listings.length && (
+              <p role="alert" className="text-sm text-muted-foreground">Some listing details are unavailable. Reload to manage those listings.</p>
+            )}
+            {listings.some((listing) => listing.payment_status === "available" || listing.payment_status === "archived") && (
+              <p id="archive-help" className="text-sm text-muted-foreground">
+                Archiving hides an item from browse and disables its link. Restore it to make both available again.
+              </p>
             )}
             {walletListings.length > 0 && !walletSettings && (
               <p className="text-sm text-muted-foreground">GCash and Maya settings are currently unavailable.</p>
             )}
             {seller.listings.length ? (
               <ul className="divide-y divide-border">
-                {seller.listings.map((listing) => {
+                {listings.map((listing) => {
                   const settings = walletSettings?.filter((setting) => setting.listingId === listing.id) ?? [];
-                  const price = prices.get(listing.id);
+                  const { price, updated_at } = details.get(listing.id) ?? {};
                   const free = price === 0;
+                  const archived = listing.payment_status === "archived";
+                  const available = listing.payment_status === "available";
+                  const status = {
+                    archived: "Archived", available: "Available", reserved: "Reserved", sold: free ? "Given away" : "Sold",
+                  }[listing.payment_status];
                   const canSaveWallet = walletSettings !== null && listing.currency === "PHP" &&
-                    listing.payment_status === "available" && price !== undefined && price > 0;
+                    available && price !== undefined && price > 0;
                   return (
                     <li key={listing.id} className="grid gap-2 py-3">
                       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                        <Link href={`/item/${listing.id}`} className="font-medium [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
+                        {archived ? (
+                          <span className="font-medium [overflow-wrap:anywhere]">{listing.title}</span>
+                        ) : (
+                          <Link href={`/item/${listing.id}`} className="font-medium [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
+                        )}
                         <span className="text-sm text-muted-foreground">
                           {price !== undefined && <>{formatPrice(price, listing.currency)} · </>}
-                          {listing.payment_status === "sold" ? (free ? "Given away" : "Sold") : listing.payment_status === "reserved" ? "Reserved" : "Available"}
+                          {status}
                         </span>
                       </div>
-                      {listing.payment_status === "available" && (
-                        <Link href={`/sell/connect/edit/${listing.id}`} prefetch={false}
-                          className="inline-flex min-h-11 items-center gap-2 justify-self-start rounded-lg text-sm font-semibold text-primary hover:underline">
-                          <Pencil className="size-4" aria-hidden="true" /> Edit listing
-                          <span className="sr-only"> {listing.title}</span>
-                        </Link>
+                      {(available || archived) && (
+                        <div className="flex flex-wrap items-center gap-x-5">
+                          {available && (
+                            <Link href={`/sell/connect/edit/${listing.id}`} prefetch={false}
+                              className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold text-primary hover:underline">
+                              <Pencil className="size-4" aria-hidden="true" /> Edit listing
+                              <span className="sr-only"> {listing.title}</span>
+                            </Link>
+                          )}
+                          {updated_at && (
+                            <form action={setListingArchived}>
+                              <input type="hidden" name="listing" value={listing.id} />
+                              <input type="hidden" name="updated_at" value={updated_at} />
+                              <Button type="submit" name="intent" value={archived ? "restore" : "archive"}
+                                variant={archived ? "outline" : "ghost"} aria-describedby="archive-help">
+                                {archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}
+                                {archived ? "Restore" : "Archive"}
+                                <span className="sr-only"> {listing.title}</span>
+                              </Button>
+                            </form>
+                          )}
+                        </div>
                       )}
-                      {listing.payment_status === "available" && price !== undefined && (
+                      {available && price !== undefined && (
                         <form action={markListingSold} className="grid gap-2">
                           <input type="hidden" name="listing" value={listing.id} />
                           <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -180,7 +225,7 @@ export default async function ManageListingsPage({
                           <Button type="submit" variant="outline" className="justify-self-start">{free ? "Mark as Given Away" : "Mark as Sold"}</Button>
                         </form>
                       )}
-                      {(canSaveWallet || settings.length > 0) && (
+                      {!archived && (canSaveWallet || settings.length > 0) && (
                         <WalletSettings listingId={listing.id} settings={settings} canSave={canSaveWallet} />
                       )}
                     </li>

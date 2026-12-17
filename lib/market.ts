@@ -11,7 +11,7 @@ export const MAX_LISTING_PHOTOS = 3;
 export const ACCEPTED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const MAX_MESSAGE_LENGTH = 2000;
 
-export type ListingPaymentStatus = "available" | "reserved" | "sold";
+export type ListingPaymentStatus = "available" | "reserved" | "sold" | "archived";
 export type ListingCurrency = "PHP" | "USD";
 
 export type Listing = {

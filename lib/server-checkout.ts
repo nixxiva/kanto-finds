@@ -90,6 +90,7 @@ function checkoutOrigin() {
 async function getCheckoutListing(client: Database, id: string) {
   const { data, error } = await client.from("listings")
     .select("id,title,price,seller_email,payment_status,payment_seller_id")
+    .neq("payment_status", "archived")
     .eq("id", id)
     .maybeSingle<CheckoutListing>();
   if (error) throw new Error("Could not read listing checkout eligibility.");

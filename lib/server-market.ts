@@ -67,6 +67,7 @@ export async function getListings(category?: string): Promise<Listing[]> {
 
   function loadPage(columns: string, offset: number) {
     let query = client.from("listings").select(columns);
+    if (columns !== LISTING_COLUMNS) query = query.neq("payment_status", "archived");
     if (category) query = query.eq("category", category);
 
     return query
@@ -90,9 +91,11 @@ export async function getListing(id: string): Promise<Listing | null> {
 
   const client = supabase();
   const read = listingProjection([`${LISTING_STATUS_COLUMNS},currency,photo_urls`, ...LISTING_PROJECTIONS]);
-  const { data, error } = await read((columns) =>
-    client.from("listings").select(columns).eq("id", id).maybeSingle<Listing>(),
-  );
+  const { data, error } = await read((columns) => {
+    let query = client.from("listings").select(columns).eq("id", id);
+    if (columns !== LISTING_COLUMNS) query = query.neq("payment_status", "archived");
+    return query.maybeSingle<Listing>();
+  });
   if (error) throw new Error("Could not load listing.");
   return data;
 }
@@ -293,6 +296,7 @@ export async function sendListingMessage(id: string, body: unknown): Promise<Sav
   };
 
   const { error } = await supabase().from("messages").insert(row);
+  if (error?.code === "P0002") throw new MarketInputError("Listing not found.", 404);
   if (error) throw new Error("Could not save message.");
   return { ...row, listingTitle: listing.title };
 }

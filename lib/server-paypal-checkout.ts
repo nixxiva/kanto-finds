@@ -93,6 +93,7 @@ function checkoutOrigin() {
 async function getListing(client: Database, listingId: string) {
   const { data, error } = await client.from("listings")
     .select("id,title,price,seller_email,payment_status,payment_seller_id")
+    .neq("payment_status", "archived")
     .eq("id", listingId).maybeSingle<Listing>();
   if (error) throw new Error("Could not load PayPal checkout listing.");
   return data;

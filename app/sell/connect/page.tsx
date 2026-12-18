@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Archive, ArchiveRestore, Pencil } from "lucide-react";
-import type { Listing } from "@/lib/market";
+import { Archive, ArchiveRestore, ArrowLeft, ChevronDown, Pencil } from "lucide-react";
+import type { Listing, ListingPaymentStatus } from "@/lib/market";
 import { formatPrice } from "@/lib/price";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/lib/server-market";
@@ -20,10 +20,11 @@ import {
   requestVerification,
   startOnboarding,
 } from "./actions";
-import { getSellerSession, sellerOnboardingProvider } from "./session";
+import { CONNECT_PAGE, getSellerSession, sellerOnboardingProvider } from "./session";
 import { SellerSessionSync } from "./seller-session-sync";
 import { WalletSettings } from "./wallet-settings";
 import { setListingArchived } from "./archive-actions";
+import { ListingControls } from "./listing-controls";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Manage listings", referrer: "no-referrer" };
@@ -66,6 +67,27 @@ const notices: Record<string, string> = {
 
 type ListingDetails = Pick<Listing, "price" | "updated_at" | "payment_status">;
 
+const statusLabels = {
+  all: "All",
+  available: "Available",
+  reserved: "Reserved",
+  sold: "Sold",
+  archived: "Archived",
+} satisfies Record<"all" | ListingPaymentStatus, string>;
+
+type StatusFilter = keyof typeof statusLabels;
+
+const statusStyles = {
+  available: "bg-[#e4eee3] text-[#295542]",
+  reserved: "bg-[#f6edd9] text-[#705220]",
+  sold: "bg-[#ebece7] text-[#49564c]",
+  archived: "bg-[#ede9f0] text-[#574b62]",
+} satisfies Record<ListingPaymentStatus, string>;
+
+function getStatusFilter(value: string | string[] | undefined): StatusFilter {
+  return typeof value === "string" && Object.hasOwn(statusLabels, value) ? value as StatusFilter : "all";
+}
+
 async function getListingDetails(listingIds: string[]): Promise<Map<string, ListingDetails>> {
   if (!listingIds.length) return new Map();
 
@@ -82,6 +104,7 @@ export default async function ManageListingsPage({
 }: {
   searchParams: Promise<{
     notice?: string | string[];
+    status?: string | string[];
     stripe?: string | string[];
     paypal?: string | string[];
     merchantId?: string | string[];
@@ -89,7 +112,7 @@ export default async function ManageListingsPage({
   }>;
 }) {
   const provider = sellerOnboardingProvider();
-  const { notice, stripe, paypal, merchantId, merchantIdInPayPal } = await searchParams;
+  const { notice, status, stripe, paypal, merchantId, merchantIdInPayPal } = await searchParams;
   const session = await getSellerSession();
   const email = session?.normalized_email;
   const providerName = provider === "paypal" ? "PayPal sandbox" : "Stripe";
@@ -122,15 +145,23 @@ export default async function ManageListingsPage({
     ...listing,
     payment_status: details.get(listing.id)?.payment_status ?? listing.payment_status,
   })) ?? [];
+  const activeStatus = getStatusFilter(status);
+  const listingCounts: Record<StatusFilter, number> = {
+    all: listings.length, available: 0, reserved: 0, sold: 0, archived: 0,
+  };
+  for (const listing of listings) listingCounts[listing.payment_status] += 1;
+  const selectedListings = activeStatus === "all"
+    ? listings
+    : listings.filter((listing) => listing.payment_status === activeStatus);
   const sandboxListings = listings.filter((listing) => listing.payment_status !== "archived" &&
     listing.currency === "USD" && (details.get(listing.id)?.price ?? 0) > 0);
   const ended = notice === "session-ended" || notice === "switch-email";
   const note = typeof notice === "string" && Object.hasOwn(notices, notice) && !(ended && seller) ? notices[notice] : null;
 
   return (
-    <main id="main-content" className="mx-auto max-w-2xl px-4 py-6 sm:px-8 sm:py-10">
-      <Link href="/" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">
-        Back to browse
+    <main id="main-content" className={`mx-auto px-4 py-5 sm:px-8 sm:py-8 ${seller ? "max-w-5xl" : "max-w-2xl"}`}>
+      <Link href="/" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary hover:underline">
+        <ArrowLeft className="size-4" aria-hidden="true" /> Back to browse
       </Link>
       <h1 className="mt-2 font-serif text-3xl tracking-tight sm:text-4xl">Manage listings</h1>
       <SellerSessionSync expiresAt={session?.session_expires_at} ended={ended && !seller} />
@@ -147,76 +178,69 @@ export default async function ManageListingsPage({
           <Button type="submit" className="justify-self-start">Verify email</Button>
         </form>
       ) : (
-        <div className="mt-5 grid gap-5">
-          <section aria-labelledby="your-listings" className="grid gap-3 rounded-2xl border border-border bg-card p-5 sm:p-6">
-            <h2 id="your-listings" className="text-lg font-semibold">Your listings</h2>
-            <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Verified listing email {email}</p>
-            <form action={endSession} className="flex flex-wrap gap-2">
-              <Button type="submit" name="intent" value="switch" variant="outline">Use another email</Button>
-              <Button type="submit" name="intent" value="end" variant="ghost">End session</Button>
-            </form>
+        <div className="mt-5 grid min-w-0 gap-5">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 sm:px-5">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">Verified seller</p>
+              <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{email}</p>
+            </div>
+            <details className="group relative">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-sm font-semibold hover:bg-muted [&::-webkit-details-marker]:hidden">
+                Session
+                <ChevronDown className="size-4 group-open:rotate-180" aria-hidden="true" />
+              </summary>
+              <form action={endSession} className="absolute right-0 z-10 mt-2 grid w-max max-w-[calc(100vw-3rem)] gap-1 rounded-xl border border-border bg-card p-2 shadow-lg">
+                <Button type="submit" name="intent" value="switch" variant="ghost" className="justify-start">Use another email</Button>
+                <Button type="submit" name="intent" value="end" variant="ghost" className="justify-start">End session</Button>
+              </form>
+            </details>
+          </div>
+          <section aria-labelledby="your-listings" className="grid min-w-0 gap-3">
+            {listings.length > 0 && (
+              <nav aria-label="Filter listings by status" className="flex flex-wrap gap-2">
+                {(Object.keys(statusLabels) as StatusFilter[]).map((filter) => (
+                  <Link key={filter} href={filter === "all" ? CONNECT_PAGE : `${CONNECT_PAGE}?status=${filter}`}
+                    scroll={false} prefetch={false} aria-current={activeStatus === filter ? "page" : undefined}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-sm font-semibold text-primary hover:bg-muted aria-[current=page]:border-[#9cb39d] aria-[current=page]:bg-[#e0ecdf] sm:px-4">
+                    {statusLabels[filter]}
+                    <span className="text-xs tabular-nums text-muted-foreground">{listingCounts[filter]}</span>
+                  </Link>
+                ))}
+              </nav>
+            )}
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h2 id="your-listings" className="text-lg font-semibold">
+                {activeStatus === "all" ? "Your listings" : `${statusLabels[activeStatus]} listings`}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {selectedListings.length} {selectedListings.length === 1 ? "listing" : "listings"}
+              </p>
+            </div>
             {details.size !== seller.listings.length && (
               <p role="alert" className="text-sm text-muted-foreground">Some listing details are unavailable. Reload to manage those listings.</p>
-            )}
-            {listings.some((listing) => listing.payment_status === "available" || listing.payment_status === "archived") && (
-              <p id="archive-help" className="text-sm text-muted-foreground">
-                Archiving hides an item from browse and disables its link. Restore it to make both available again.
-              </p>
             )}
             {walletListings.length > 0 && !walletSettings && (
               <p className="text-sm text-muted-foreground">GCash and Maya settings are currently unavailable.</p>
             )}
-            {seller.listings.length ? (
-              <ul className="divide-y divide-border">
-                {listings.map((listing) => {
+            {selectedListings.length ? (
+              <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
+                {selectedListings.map((listing) => {
                   const settings = walletSettings?.filter((setting) => setting.listingId === listing.id) ?? [];
                   const { price, updated_at } = details.get(listing.id) ?? {};
                   const free = price === 0;
                   const archived = listing.payment_status === "archived";
                   const available = listing.payment_status === "available";
-                  const status = {
-                    archived: "Archived", available: "Available", reserved: "Reserved", sold: free ? "Given away" : "Sold",
-                  }[listing.payment_status];
+                  const statusLabel = free && listing.payment_status === "sold"
+                    ? "Given away"
+                    : statusLabels[listing.payment_status];
                   const canSaveWallet = walletSettings !== null && listing.currency === "PHP" &&
                     available && price !== undefined && price > 0;
-                  return (
-                    <li key={listing.id} className="grid gap-2 py-3">
-                      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                        {archived ? (
-                          <span className="font-medium [overflow-wrap:anywhere]">{listing.title}</span>
-                        ) : (
-                          <Link href={`/item/${listing.id}`} className="font-medium [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
-                        )}
-                        <span className="text-sm text-muted-foreground">
-                          {price !== undefined && <>{formatPrice(price, listing.currency)} · </>}
-                          {status}
-                        </span>
-                      </div>
-                      {(available || archived) && (
-                        <div className="flex flex-wrap items-center gap-x-5">
-                          {available && (
-                            <Link href={`/sell/connect/edit/${listing.id}`} prefetch={false}
-                              className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold text-primary hover:underline">
-                              <Pencil className="size-4" aria-hidden="true" /> Edit listing
-                              <span className="sr-only"> {listing.title}</span>
-                            </Link>
-                          )}
-                          {updated_at && (
-                            <form action={setListingArchived}>
-                              <input type="hidden" name="listing" value={listing.id} />
-                              <input type="hidden" name="updated_at" value={updated_at} />
-                              <Button type="submit" name="intent" value={archived ? "restore" : "archive"}
-                                variant={archived ? "outline" : "ghost"} aria-describedby="archive-help">
-                                {archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}
-                                {archived ? "Restore" : "Archive"}
-                                <span className="sr-only"> {listing.title}</span>
-                              </Button>
-                            </form>
-                          )}
-                        </div>
-                      )}
-                      {available && price !== undefined && (
-                        <form action={markListingSold} className="grid gap-2">
+                  const canRecordHandoff = available && price !== undefined;
+                  const showWallet = !archived && (canSaveWallet || settings.length > 0);
+                  const more = (canRecordHandoff || showWallet) ? (
+                    <>
+                      {canRecordHandoff && (
+                        <form action={markListingSold} className="grid min-w-0 gap-2">
                           <input type="hidden" name="listing" value={listing.id} />
                           <label className="flex min-h-11 items-center gap-2 text-sm">
                             <input type="checkbox" name="confirmation" value={free ? "given" : "paid"} required />
@@ -225,15 +249,65 @@ export default async function ManageListingsPage({
                           <Button type="submit" variant="outline" className="justify-self-start">{free ? "Mark as Given Away" : "Mark as Sold"}</Button>
                         </form>
                       )}
-                      {!archived && (canSaveWallet || settings.length > 0) && (
-                        <WalletSettings listingId={listing.id} settings={settings} canSave={canSaveWallet} />
+                      {showWallet && <WalletSettings listingId={listing.id} settings={settings} canSave={canSaveWallet} />}
+                    </>
+                  ) : undefined;
+                  return (
+                    <li key={listing.id} className="grid min-w-0 gap-2 px-4 py-3 sm:px-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-center lg:gap-x-4">
+                      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 lg:grid-cols-[minmax(0,1fr)_86px] lg:items-center">
+                        <div className="min-w-0">
+                          {archived ? (
+                            <span className="font-semibold [overflow-wrap:anywhere]">{listing.title}</span>
+                          ) : (
+                            <Link href={`/item/${listing.id}`} className="font-semibold [overflow-wrap:anywhere] hover:underline">{listing.title}</Link>
+                          )}
+                          {price !== undefined && (
+                            <p className="mt-0.5 text-sm tabular-nums text-muted-foreground">{formatPrice(price, listing.currency)}</p>
+                          )}
+                        </div>
+                        <span className={`justify-self-start whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyles[listing.payment_status]}`}>
+                          {statusLabel}
+                        </span>
+                      </div>
+                      {(available || (archived && updated_at) || more) && (
+                        <ListingControls title={listing.title} more={more}>
+                          {available && (
+                            <Button asChild variant="outline" className="gap-1.5 px-3">
+                              <Link href={`/sell/connect/edit/${listing.id}`} prefetch={false}>
+                                <Pencil aria-hidden="true" /> Edit listing
+                                <span className="sr-only"> {listing.title}</span>
+                              </Link>
+                            </Button>
+                          )}
+                          {(available || archived) && updated_at && (
+                            <form action={setListingArchived}>
+                              <input type="hidden" name="listing" value={listing.id} />
+                              <input type="hidden" name="updated_at" value={updated_at} />
+                              <Button type="submit" name="intent" value={archived ? "restore" : "archive"}
+                                variant={archived ? "default" : "outline"} className="gap-1.5 px-3" aria-describedby="archive-help">
+                                {archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}
+                                {archived ? "Restore" : "Archive"}
+                                <span className="sr-only"> {listing.title}</span>
+                              </Button>
+                            </form>
+                          )}
+                        </ListingControls>
                       )}
                     </li>
                   );
                 })}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">No listings match this email.</p>
+              <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground sm:px-5">
+                {listings.length ? `You have no ${statusLabels[activeStatus].toLowerCase()} listings.` : "No listings match this email."}
+              </p>
+            )}
+            {selectedListings.some((listing) => listing.payment_status === "available" || listing.payment_status === "archived") && (
+              <p id="archive-help" className="px-1 text-sm leading-relaxed text-muted-foreground">
+                {activeStatus === "archived"
+                  ? "Restore a listing to show it in Browse and reactivate its link."
+                  : "Archiving hides a listing from Browse and disables its link. You can restore it anytime."}
+              </p>
             )}
           </section>
 

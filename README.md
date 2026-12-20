@@ -4,7 +4,7 @@ Kanto Finds is a mobile-first marketplace. Visitors can browse items, post a lis
 
 [Open the live marketplace](https://kanto-finds.vercel.app/)
 
-## Try the four assessment flows
+## Try the workflow
 
 1. **Create a listing.** Add a photo, title, description, price, seller email, and category. Select **Publish listing** and refresh the detail page to check that the listing and photo are still there. The seller email appears on the public detail page.
 2. **Browse by category.** Select the category you used. Check that the new listing appears and listings in other categories disappear. Select **All** to return to the full catalog.

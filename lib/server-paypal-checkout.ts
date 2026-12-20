@@ -116,13 +116,12 @@ async function findAttempt(client: Database, column: "id" | "listing_id" | "payp
   return data;
 }
 
-export async function getPayPalCheckoutState(listingId: string, buyerToken?: string): Promise<CheckoutState> {
+export async function getPayPalCheckoutState(listing: Listing, buyerToken?: string): Promise<CheckoutState> {
+  const listingId = listing.id;
   if (!paypalPaymentAvailability().checkout || !CHECKOUT_ID_PATTERN.test(listingId)) return { kind: "hidden" };
   try {
     checkoutOrigin();
     const client = supabase();
-    const listing = await getListing(client, listingId);
-    if (!listing) return { kind: "hidden" };
     if (listing.payment_status === "sold") return { kind: "sold" };
     if (listing.payment_status === "reserved") {
       const attempt = await findAttempt(client, "listing_id", listingId);

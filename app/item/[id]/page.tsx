@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { MapPin } from "lucide-react";
 import { ListedTime } from "@/components/listed-time";
-import { getListing, getListingPhotoUrls } from "@/lib/server-market";
+import { getListingForDisplay, getListingPhotoUrls } from "@/lib/server-market";
 import { ListingPhotoGallery } from "@/components/listing-photo-gallery";
 import { formatPrice } from "@/lib/price";
 import { BUYER_CHECKOUT_COOKIE } from "@/lib/checkout-session";
@@ -19,7 +19,7 @@ export default async function ListingPage({ params, searchParams }: {
   searchParams: Promise<{ checkout?: string | string[] }>;
 }) {
   const { id } = await params;
-  const listing = await getListing(id);
+  const listing = await getListingForDisplay(id);
   if (!listing) notFound();
   const buyerToken = (await cookies()).get(BUYER_CHECKOUT_COOKIE)?.value;
   const { checkout } = await searchParams;
@@ -28,9 +28,14 @@ export default async function ListingPage({ params, searchParams }: {
     if (receipt) redirect(`/item/${listing.id}/checkout/${receipt.id}`);
   }
 
+  const status = listing.payment_status;
+  const hostedListing = listing.currency !== "PHP" &&
+    (status === "reserved" || (status === "available" && listing.payment_seller_id))
+    ? { ...listing, payment_status: status, payment_seller_id: listing.payment_seller_id ?? null }
+    : null;
   const [photos, paypalState, wallets] = await Promise.all([
     getListingPhotoUrls(listing),
-    getPayPalCheckoutState(listing.id, buyerToken),
+    hostedListing ? getPayPalCheckoutState(hostedListing, buyerToken) : { kind: "hidden" as const },
     listing.currency === "PHP" && listing.payment_status === "available" && listing.price > 0
       ? getListingWalletMethods(listing.id)
       : [],
@@ -38,7 +43,7 @@ export default async function ListingPage({ params, searchParams }: {
   const usePayPal = paypalState.kind !== "hidden";
   const checkoutState = listing.payment_status === "sold"
     ? { kind: "sold" as const }
-    : usePayPal ? paypalState : await getListingCheckoutState(listing.id, buyerToken);
+    : usePayPal || !hostedListing ? paypalState : await getListingCheckoutState(hostedListing, buyerToken);
   const canBuy = checkoutState.kind === "buy" ||
     (checkoutState.kind === "hidden" && listing.payment_status === "available" && listing.price > 0);
   const price = formatPrice(listing.price, listing.currency);

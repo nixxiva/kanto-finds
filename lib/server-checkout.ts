@@ -122,13 +122,12 @@ async function getPendingAttempt(client: Database, listingId: string) {
   return data;
 }
 
-export async function getListingCheckoutState(listingId: string, buyerToken?: string): Promise<CheckoutState> {
+export async function getListingCheckoutState(listing: CheckoutListing, buyerToken?: string): Promise<CheckoutState> {
+  const listingId = listing.id;
   if (!CHECKOUT_ID_PATTERN.test(listingId)) return { kind: "hidden" };
 
   try {
     const client = supabase();
-    const listing = await getCheckoutListing(client, listingId);
-    if (!listing) return { kind: "hidden" };
     if (listing.payment_status === "sold") return { kind: "sold" };
     if (!stripePaymentAvailability().checkout) return { kind: "hidden" };
     checkoutOrigin();

@@ -86,15 +86,29 @@ export async function getListings(category?: string): Promise<Listing[]> {
   }
 }
 
-export async function getListing(id: string): Promise<Listing | null> {
+const detailColumns = `${LISTING_STATUS_COLUMNS},currency,photo_urls`;
+
+export function getListing(id: string) {
+  return readListing<Listing>(id, [detailColumns, ...LISTING_PROJECTIONS]);
+}
+
+// Only the server-rendered item page needs the seller reference for checkout.
+export function getListingForDisplay(id: string) {
+  const projections = [detailColumns, ...LISTING_PROJECTIONS].flatMap((columns) =>
+    columns === LISTING_COLUMNS ? [columns] : [`${columns},payment_seller_id`, columns]
+  );
+  return readListing<Listing & { payment_seller_id?: string | null }>(id, projections);
+}
+
+async function readListing<T extends Listing>(id: string, projections: string[]): Promise<T | null> {
   if (!UUID.test(id)) return null;
 
   const client = supabase();
-  const read = listingProjection([`${LISTING_STATUS_COLUMNS},currency,photo_urls`, ...LISTING_PROJECTIONS]);
+  const read = listingProjection(projections);
   const { data, error } = await read((columns) => {
     let query = client.from("listings").select(columns).eq("id", id);
     if (columns !== LISTING_COLUMNS) query = query.neq("payment_status", "archived");
-    return query.maybeSingle<Listing>();
+    return query.maybeSingle<T>();
   });
   if (error) throw new Error("Could not load listing.");
   return data;

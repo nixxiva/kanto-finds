@@ -24,6 +24,44 @@ With Brevo configured, the seller receives the buyer's message by email and can 
 
 To enable email, set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` to your Brevo API key and verified sender address. If you run the app on a different port or domain, set `MARKETPLACE_ORIGIN` to the origin to use in listing links.
 
+## Close a direct sale
+
+Apply migrations 001 through 006, then run [the wallet payments migration](supabase/migrations/007_wallet_payments.sql). Configure Brevo so sellers can verify their listing email.
+
+1. In **Manage listings**, verify the listing email. For an available PHP listing with a price, open **GCash and Maya settings** and save the wallet account number and receive QR image for each method you want to offer.
+2. As a buyer, open the listing and select **Buy Now**. Choose an available method to view the account number and QR code, then pay in the wallet app. **Message Seller** is available for questions.
+3. Once the seller confirms receipt in their wallet, they can select **I received payment directly from the buyer** and click **Mark as Sold** in **Manage listings**.
+
+A seller-confirmed sale records the listing status in Supabase. It has no hosted checkout or payment receipt.
+
+## Optional Stripe sandbox payments
+
+Run the catalog, listing creation, and seller messaging with the initial migration and the Supabase settings above. Stripe is optional on the hosted site.
+
+To test Stripe Connect, apply [the payment migration](supabase/migrations/002_stripe_connect.sql) and [the seller onboarding migration](supabase/migrations/003_seller_onboarding.sql). Use an authorized Stripe sandbox with Connect access. Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `MARKETPLACE_ORIGIN` for your test environment. Use [a Connect webhook](https://docs.stripe.com/connect/webhooks) at `/api/stripe/webhook` for `checkout.session.completed`, `checkout.session.expired`, and `account.updated`. Configure Brevo for seller verification.
+
+In development, **Manage listings** shows Stripe onboarding with a sandbox API key. **Buy Now** also requires the webhook signing secret. On Vercel, set `MARKETPLACE_CHECKOUT_ENABLED=true` after you configure and check the webhook. For a portfolio deployment with buyer and seller messaging, leave that flag blank. Reconcile pending Stripe orders before retiring a sandbox. [Checkout recovery](docs/checkout-recovery.md)
+
 ## Deploy to Vercel
 
 Set the Supabase variables in the Vercel **Production** environment. Add the Brevo variables to enable email there. Link the local folder to the project with `npx vercel link`, then run `npx vercel --prod`.
+
+## Check PayPal sandbox access
+
+1. In PayPal Developer, open **Apps & Credentials → Sandbox → Create App**. Select **Platform** and check whether **Platform Fee** is available in the app settings. [Platform setup](https://developer.paypal.com/platforms/create-account/)
+2. Set `PAYPAL_SANDBOX_CLIENT_ID` and `PAYPAL_SANDBOX_CLIENT_SECRET` in your local `.env.local`.
+3. From the project root, run `node --env-file=.env.local scripts/check-paypal-sandbox.mjs`. It checks authentication and the Partner Referrals permission without displaying credentials or tokens. [Partner Referrals API](https://developer.paypal.com/api/partner-referrals/v2/partner-referrals-create)
+
+A passing check confirms referral access at the OAuth scope level. Confirm platform fees separately with a completed sandbox purchase that records the seller allocation and expected fee.
+
+## Run the PayPal sandbox marketplace
+
+1. Apply the [Supabase migrations](supabase/migrations) in numeric order, including [008_paypal_recovery.sql](supabase/migrations/008_paypal_recovery.sql) for declined payments. Skip migrations already applied. Deploy the branch to a public HTTPS test deployment on Vercel.
+2. Set the sandbox client credentials, `PAYPAL_PARTNER_MERCHANT_ID`, `PAYPAL_PARTNER_ATTRIBUTION_ID`, and `MARKETPLACE_ORIGIN` for that deployment. Set the origin to the same public HTTPS address. Configure Brevo for seller email verification.
+3. In the PayPal sandbox app, enable **Platform Fee**. Under **Sandbox Webhooks**, add or edit your deployment's `/api/paypal/webhook` URL and subscribe to [`PAYMENT.CAPTURE.COMPLETED` and `PAYMENT.CAPTURE.DECLINED`](https://developer.paypal.com/api/rest/webhooks/event-names/). Set `PAYPAL_SANDBOX_WEBHOOK_ID` from that webhook. Set `MARKETPLACE_PAYPAL_ENABLED=true` and redeploy. [PayPal webhook setup](https://developer.paypal.com/api/rest/webhooks/rest/)
+4. Create a disposable USD test listing. Use **Manage listings** to verify the email on the listing, connect a Business sandbox seller, and enable the listing. In a separate browser session, select **Buy Now** then **PayPal Sandbox**. Approve the order with a Personal sandbox buyer.
+5. On return, select **Complete sandbox payment** once. If the receipt still says pending, select **Refresh status**. Check that Supabase has one paid order and that the listing says **Sold**. In PayPal, check that the capture shows the seller proceeds and the 10% platform fee. Resend the webhook to verify that the paid timestamp and order count stay the same.
+
+Before capture, an unused reservation can expire after 30 minutes. Once capture starts, **Refresh status** on the receipt or **Check availability** on the listing checks PayPal directly without charging again. This recovers a missed webhook. A verified payment marks the listing Sold. A confirmed final decline releases it. If the outcome remains uncertain, keep the reservation and review the order and capture in PayPal.
+
+Run `node --test scripts/test-paypal-recovery.cjs` for offline regression tests using simulated responses. Use a completed sandbox purchase to test [webhook verification](https://developer.paypal.com/api/rest/webhooks/rest/#message-verification) end to end.

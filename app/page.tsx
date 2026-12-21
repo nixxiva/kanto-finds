@@ -1,6 +1,13 @@
+import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight, Grid2X2, MapPin, PackageOpen, Plus, Search } from "lucide-react";
+import {
+  ArrowUpRight, BookOpen, BriefcaseBusiness, CarFront, Drill, Ellipsis, Gamepad2, Gift,
+  Grid2X2, Guitar, House, KeyRound, Laptop, MapPin, PackageOpen, Palette,
+  PawPrint, Plus, Search, Shirt, Sofa, Sprout, Tag, Tickets, Trophy, Users,
+  type LucideIcon,
+} from "lucide-react";
 import { ListedTime } from "@/components/listed-time";
+import { CatalogScroll, ListingLink } from "@/components/catalog-navigation";
 import { Button } from "@/components/ui/button";
 import { CATEGORIES, type Listing } from "@/lib/market";
 import { formatPrice } from "@/lib/price";
@@ -9,7 +16,36 @@ import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const categories = ["All", ...CATEGORIES];
+const categories = ["All", ...CATEGORIES] as const;
+type CatalogCategory = (typeof categories)[number];
+const shortcutCategories: ReadonlySet<CatalogCategory> = new Set([
+  "Vehicles", "Property Rentals", "Apparel", "Classifieds", "Electronics",
+  "Entertainment", "Family", "Free Stuff", "Home Goods",
+]);
+
+const categoryIcons: Record<CatalogCategory, LucideIcon> = {
+  All: Grid2X2,
+  Vehicles: CarFront,
+  "Property Rentals": KeyRound,
+  Apparel: Shirt,
+  Classifieds: Tag,
+  Electronics: Laptop,
+  Entertainment: Tickets,
+  Family: Users,
+  "Free Stuff": Gift,
+  "Garden & Outdoor": Sprout,
+  Hobbies: Palette,
+  "Home Goods": PackageOpen,
+  "Home Improvement": Drill,
+  "Home Sales": House,
+  "Musical Instruments": Guitar,
+  "Office Supplies": BriefcaseBusiness,
+  "Pet Supplies": PawPrint,
+  "Sporting Goods": Trophy,
+  "Toys & Games": Gamepad2,
+  Furniture: Sofa,
+  Books: BookOpen,
+};
 
 function catalogUrl(category: string, keyword = "") {
   const params = new URLSearchParams();
@@ -18,29 +54,77 @@ function catalogUrl(category: string, keyword = "") {
   return params.size ? `/?${params}` : "/";
 }
 
-function CategoryLinks({ active, keyword }: { active: string; keyword: string }) {
+type CategoryNavProps = { active: CatalogCategory; keyword: string };
+
+function CategoryShortcuts({ active, keyword }: CategoryNavProps) {
   return (
-    <nav aria-label="Listing categories" className="min-w-0 lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-3">
-      <h2 className="mb-2 hidden px-3 pt-1 text-sm font-semibold lg:flex lg:items-center lg:gap-2">
-        <Grid2X2 className="size-4" aria-hidden="true" /> Categories
-      </h2>
-      <ul className="flex gap-2 overflow-x-auto p-1 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:p-0">
-        {categories.map((name) => (
-          <li key={name} className="shrink-0">
-            <Link
-              href={catalogUrl(name, keyword)}
-              aria-current={active === name ? "true" : undefined}
-              className={cn(
-                "flex min-h-11 items-center rounded-full border px-3.5 text-sm whitespace-nowrap transition-colors lg:min-h-9 lg:rounded-lg lg:px-3",
-                active === name
-                  ? "border-primary bg-primary font-semibold text-primary-foreground lg:border-transparent lg:bg-muted lg:text-primary"
-                  : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground lg:border-transparent",
-              )}
-            >
-              {name}
-            </Link>
-          </li>
-        ))}
+    <nav aria-label="Browse by category" className="min-w-0">
+      <ul className="-mx-1 mt-2 flex gap-2 overflow-x-auto p-1 [scrollbar-width:none] sm:mt-3 lg:grid lg:grid-cols-10 lg:gap-1.5">
+        {categories.map((name) => {
+          const Icon = categoryIcons[name];
+
+          return (
+            <li key={name} className={cn("shrink-0 lg:min-w-0", !shortcutCategories.has(name) && "lg:hidden")}>
+              <Link
+                href={catalogUrl(name, keyword)}
+                aria-current={active === name ? "true" : undefined}
+                className={cn(
+                  "flex h-full min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors lg:min-h-14 lg:flex-col lg:px-1 lg:whitespace-normal",
+                  active === name ? "border-[#bdd4ba] bg-[#d9e8d5]" : "border-border bg-card hover:bg-muted",
+                )}
+              >
+                <Icon aria-hidden="true" className="size-4 shrink-0 text-primary lg:size-[18px]" />
+                {name}
+              </Link>
+            </li>
+          );
+        })}
+        <li className="hidden lg:block">
+          <a
+            href="#listing-categories"
+            aria-label="More categories"
+            className="flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-1 py-1.5 text-center text-xs font-semibold transition-colors hover:bg-muted"
+          >
+            <Ellipsis aria-hidden="true" className="size-[18px] text-primary" />
+            More
+          </a>
+        </li>
+      </ul>
+    </nav>
+  );
+}
+
+function CategoryLinks({ active, keyword }: CategoryNavProps) {
+  return (
+    <nav
+      id="listing-categories"
+      aria-labelledby="catalog-categories"
+      tabIndex={-1}
+      className="hidden min-w-0 scroll-mt-4 rounded-2xl border border-border bg-card p-2.5 lg:block"
+    >
+      <h2 id="catalog-categories" className="mb-2 px-2 pt-1 text-sm font-semibold">Categories</h2>
+      <ul className="grid gap-0.5">
+        {categories.map((name) => {
+          const Icon = categoryIcons[name];
+
+          return (
+            <li key={name} className="shrink-0">
+              <Link
+                href={catalogUrl(name, keyword)}
+                aria-current={active === name ? "true" : undefined}
+                className={cn(
+                  "flex min-h-8 items-center gap-2.5 rounded-lg px-2 text-[0.8125rem] whitespace-nowrap transition-colors",
+                  active === name
+                    ? "bg-[#e0edde] font-semibold text-primary"
+                    : "hover:bg-muted",
+                )}
+              >
+                <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                {name === "All" ? "All items" : name}
+              </Link>
+            </li>
+          );
+        })}
       </ul>
     </nav>
   );
@@ -49,14 +133,21 @@ function CategoryLinks({ active, keyword }: { active: string; keyword: string })
 function ListingCard({ listing }: { listing: Listing }) {
   return (
     <li className="min-w-0">
-      <Link href={`/item/${listing.id}`} className="group block h-full overflow-hidden rounded-2xl border border-border bg-card transition-shadow hover:shadow-md">
+      <ListingLink listingId={listing.id}>
         <div className="aspect-square overflow-hidden bg-muted">
           {/* Storage serves the upload directly, so new project URLs need no image host configuration. */}
           <img src={listing.image_url} alt="" loading="lazy" decoding="async" className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.035]" />
         </div>
-        <div className="space-y-1 p-3 sm:p-4">
-          <p className="font-semibold tabular-nums sm:text-lg">{formatPrice(listing.price)}</p>
-          <h3 className="line-clamp-2 text-sm break-words sm:text-base">{listing.title}</h3>
+        <div className="space-y-0.5 px-2.5 py-2 sm:p-3">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="font-semibold tabular-nums sm:text-lg">{formatPrice(listing.price, listing.currency)}</p>
+            {(listing.payment_status === "reserved" || listing.payment_status === "sold") && (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">
+                {listing.payment_status === "reserved" ? "Reserved" : "Sold"}
+              </span>
+            )}
+          </div>
+          <h3 className="line-clamp-2 text-sm break-words">{listing.title}</h3>
           <ListedTime createdAt={listing.created_at} />
           {listing.location && (
             <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground sm:text-sm">
@@ -65,7 +156,7 @@ function ListingCard({ listing }: { listing: Listing }) {
             </p>
           )}
         </div>
-      </Link>
+      </ListingLink>
     </li>
   );
 }
@@ -83,31 +174,60 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
   ) : catalog;
 
   return (
-    <main id="main-content" className="mx-auto max-w-7xl px-4 pt-4 pb-14 sm:px-8 sm:pt-6">
-      <h1 className="sr-only">Kanto Finds</h1>
-      <p className="mb-4 text-sm text-muted-foreground sm:text-base">Browse items for sale, post a listing, or message a seller.</p>
-      <div className="grid min-w-0 gap-6 lg:grid-cols-[228px_minmax(0,1fr)] lg:items-start lg:gap-8">
-        <CategoryLinks active={active} keyword={keyword} />
-        <section aria-labelledby="catalog-title" className="min-w-0">
-          <form action="/" method="get" role="search" className="mb-5 flex min-w-0 gap-2">
+    <main id="main-content" className="mx-auto max-w-7xl px-3.5 pt-3 pb-14 sm:px-5 sm:pt-6">
+      <CatalogScroll />
+      <section
+        aria-labelledby="marketplace-title"
+        className="mb-4 rounded-2xl border border-[#ccdfc8] bg-[linear-gradient(112deg,#edf3e7_0%,#d8ead7_100%)] p-3 sm:mb-5 sm:rounded-[1.375rem] sm:px-7 sm:pt-5 sm:pb-4"
+      >
+        <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-x-2 gap-y-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,34%)] sm:gap-x-5 sm:gap-y-2">
+          <div className="min-w-0 sm:self-end">
+            <h1 id="marketplace-title" className="font-serif text-[1.625rem] leading-[1.04] tracking-tight text-primary sm:text-4xl lg:text-[2.875rem]">
+              Buy and sell preloved finds
+            </h1>
+            <p className="mt-1.5 max-w-xs text-xs leading-snug text-foreground sm:mt-3 sm:max-w-lg sm:text-base">
+              Find items and message sellers directly.
+            </p>
+          </div>
+          <div aria-hidden="true" className="pointer-events-none relative aspect-[1.62] w-full max-w-[18.25rem] justify-self-end sm:row-span-2">
+            <Image
+              src="/kanto-storefront.webp"
+              alt=""
+              fill
+              sizes="(min-width: 1000px) 292px, (min-width: 640px) 34vw, 42vw"
+              className="object-contain"
+            />
+          </div>
+          <form
+            action="/"
+            method="get"
+            role="search"
+            className="col-span-2 flex min-w-0 max-w-[35rem] items-center gap-1 rounded-xl border border-border bg-card p-1 focus-within:border-primary/50 sm:col-span-1 sm:self-start sm:shadow-sm"
+          >
             {active !== "All" && <input name="category" type="hidden" value={active} />}
             <label className="relative min-w-0 flex-1">
               <span className="sr-only">Search listings by title or description</span>
-              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:left-3" />
               <input key={keyword} name="q" type="search" enterKeyHint="search" defaultValue={keyword}
-                placeholder="Search listings" className="min-h-11 w-full rounded-xl border border-border bg-card py-2 pr-3 pl-10 text-base" />
+                placeholder="Search listings" className="min-h-11 w-full rounded-lg bg-transparent pr-1 pl-7 text-base focus-visible:outline-offset-0 sm:pr-2 sm:pl-10" />
             </label>
-            <Button type="submit">Search</Button>
+            <Button type="submit" className="px-3 text-xs sm:min-w-24 sm:text-sm">Search</Button>
           </form>
-          <div className="mb-4 flex min-h-9 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-border pb-3">
-            <h2 id="catalog-title" className="font-serif text-2xl sm:text-3xl">{active === "All" ? "Latest listings" : active}</h2>
+        </div>
+        <CategoryShortcuts active={active} keyword={keyword} />
+      </section>
+      <div className="grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-[205px_minmax(0,1fr)] lg:items-start lg:gap-[1.375rem]">
+        <CategoryLinks active={active} keyword={keyword} />
+        <section aria-labelledby="catalog-title" className="min-w-0">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-border pb-1.5 sm:mb-2.5 sm:pb-2">
+            <h2 id="catalog-title" className="text-xl font-bold tracking-tight sm:text-2xl">{active === "All" ? "Latest listings" : active}</h2>
             <div className="flex items-center gap-3 text-sm">
               <p className="text-muted-foreground">{listings.length} {listings.length === 1 ? "listing" : "listings"}</p>
               {keyword && <Link href={catalogUrl(active)} className="inline-flex min-h-11 items-center text-primary underline">Clear search</Link>}
             </div>
           </div>
           {listings.length > 0 ? (
-            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+            <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-4">
               {listings.map((listing) => <ListingCard key={listing.id} listing={listing} />)}
             </ul>
           ) : (

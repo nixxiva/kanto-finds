@@ -10,15 +10,17 @@ import {
   MAX_PHOTO_BYTES,
 } from "@/lib/market";
 
-const PHOTO_BUCKET = "listing-images";
+export const PHOTO_BUCKET = "listing-images";
 const LISTING_COLUMNS =
   "id,title,description,price,category,seller_email,image_url,location,created_at,updated_at";
+const LISTING_STATUS_COLUMNS = `${LISTING_COLUMNS},payment_status`;
+const LISTING_PROJECTIONS = [`${LISTING_STATUS_COLUMNS},currency`, LISTING_STATUS_COLUMNS, LISTING_COLUMNS];
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type ListingFields = Pick<
   Listing,
-  "title" | "description" | "price" | "category" | "seller_email" | "location"
+  "title" | "description" | "price" | "category" | "seller_email" | "location" | "currency"
 >;
 
 export class MarketInputError extends Error {
@@ -27,7 +29,7 @@ export class MarketInputError extends Error {
   }
 }
 
-function supabase() {
+export function supabase() {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
 
@@ -40,41 +42,90 @@ function supabase() {
   });
 }
 
+function listingProjection(projections = LISTING_PROJECTIONS) {
+  let index = 0;
+  return async function read<T extends { error: { code: string } | null }>(query: (columns: string) => PromiseLike<T>) {
+    let result = await query(projections[index]);
+    while (result.error?.code === "42703" && index < projections.length - 1) {
+      result = await query(projections[++index]);
+    }
+    return result;
+  };
+}
+
+export async function supportsListingCurrency(client = supabase()) {
+  const { error } = await client.from("listings").select("currency").limit(1);
+  if (error?.code === "42703") return false;
+  if (error) throw new Error("Could not determine the listing currency.");
+  return true;
+}
+
 export async function getListings(category?: string): Promise<Listing[]> {
   const client = supabase();
   const listings: Listing[] = [];
   const batchSize = 100;
 
-  for (let offset = 0; ; offset += batchSize) {
-    let query = client.from("listings").select(LISTING_COLUMNS);
+  function loadPage(columns: string, offset: number) {
+    let query = client.from("listings").select(columns);
+    if (columns !== LISTING_COLUMNS) query = query.neq("payment_status", "archived");
     if (category) query = query.eq("category", category);
 
-    const { data, error } = await query
+    return query
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .range(offset, offset + batchSize - 1)
       .returns<Listing[]>();
+  }
 
+  const read = listingProjection();
+  for (let offset = 0; ; offset += batchSize) {
+    const { data, error } = await read((columns) => loadPage(columns, offset));
     if (error) throw new Error("Could not load listings.");
     listings.push(...data);
     if (data.length < batchSize) return listings;
   }
 }
 
-export async function getListing(id: string): Promise<Listing | null> {
+const detailColumns = `${LISTING_STATUS_COLUMNS},currency,photo_urls`;
+
+export function getListing(id: string) {
+  return readListing<Listing>(id, [detailColumns, ...LISTING_PROJECTIONS]);
+}
+
+// Only the server-rendered item page needs the seller reference for checkout.
+export function getListingForDisplay(id: string) {
+  const projections = [detailColumns, ...LISTING_PROJECTIONS].flatMap((columns) =>
+    columns === LISTING_COLUMNS ? [columns] : [`${columns},payment_seller_id`, columns]
+  );
+  return readListing<Listing & { payment_seller_id?: string | null }>(id, projections);
+}
+
+async function readListing<T extends Listing>(id: string, projections: string[]): Promise<T | null> {
   if (!UUID.test(id)) return null;
 
-  const { data, error } = await supabase()
-    .from("listings")
-    .select(LISTING_COLUMNS)
-    .eq("id", id)
-    .maybeSingle<Listing>();
-
+  const client = supabase();
+  const read = listingProjection(projections);
+  const { data, error } = await read((columns) => {
+    let query = client.from("listings").select(columns).eq("id", id);
+    if (columns !== LISTING_COLUMNS) query = query.neq("payment_status", "archived");
+    return query.maybeSingle<T>();
+  });
   if (error) throw new Error("Could not load listing.");
   return data;
 }
 
 export async function getListingPhotoUrls(listing: Listing): Promise<string[]> {
+  return (await loadGallery(listing)) ?? [listing.image_url];
+}
+
+export async function getEditablePhotos(listing: Listing) {
+  // Never turn a missing migration or failed legacy lookup into a one-photo edit.
+  if (listing.photo_urls === undefined) return null;
+  return loadGallery(listing);
+}
+
+async function loadGallery(listing: Listing): Promise<string[] | null> {
+  if (listing.photo_urls) return listing.photo_urls;
   const cover = listing.image_url;
   if (!cover.includes(`/${PHOTO_BUCKET}/${listing.id}/`)) return [cover];
 
@@ -85,7 +136,7 @@ export async function getListingPhotoUrls(listing: Listing): Promise<string[]> {
   });
   if (error) {
     console.error("Could not load additional listing photos.");
-    return [cover];
+    return null;
   }
   const angles = data.filter((entry) => /^[23]\.(jpg|png|webp)$/.test(entry.name));
   return [cover, ...angles.map(({ name }) => bucket.getPublicUrl(`${listing.id}/${name}`).data.publicUrl)];
@@ -99,7 +150,7 @@ function requiredText(value: unknown, field: string, max: number): string {
   return text;
 }
 
-function emailAddress(value: unknown): string {
+export function emailAddress(value: unknown): string {
   const email = typeof value === "string" ? value.trim() : "";
   if (email.length > 255 || !EMAIL.test(email) || /[\x00-\x1f\x7f]/.test(email)) {
     throw new MarketInputError("Enter a valid email address.");
@@ -107,7 +158,7 @@ function emailAddress(value: unknown): string {
   return email;
 }
 
-function parseListing(form: FormData): ListingFields {
+export function parseListingDetails(form: FormData) {
   const title = requiredText(form.get("title"), "Title", 255);
   const description = requiredText(form.get("description"), "Description", 5000);
   const category = form.get("category");
@@ -129,8 +180,20 @@ function parseListing(form: FormData): ListingFields {
     description,
     price: Number(amount.trim()),
     category,
-    seller_email: emailAddress(form.get("seller_email")),
     location: location?.trim() || null,
+  };
+}
+
+function parseListing(form: FormData): ListingFields {
+  const details = parseListingDetails(form);
+  const currency = form.get("currency");
+  if (currency !== null && currency !== "PHP" && currency !== "USD") {
+    throw new MarketInputError("Choose PHP or USD for your listing.");
+  }
+  return {
+    ...details,
+    seller_email: emailAddress(form.get("seller_email")),
+    ...(currency === "PHP" ? { currency } : {}),
   };
 }
 
@@ -145,7 +208,7 @@ const PHOTO_SIGNATURES = [
   },
 ] as const;
 
-async function readPhoto(value: FormDataEntryValue | null) {
+export async function readPhoto(value: FormDataEntryValue | null) {
   if (typeof value !== "object" || !value?.size) {
     throw new MarketInputError("Choose a listing photo.");
   }
@@ -177,6 +240,9 @@ export async function createListing(form: FormData): Promise<string> {
   }
   const photos = await Promise.all(files.map(readPhoto));
   const client = supabase();
+  if (fields.currency === "PHP" && !await supportsListingCurrency(client)) {
+    throw new MarketInputError("Peso listings are temporarily unavailable. Reload the form before publishing.", 503);
+  }
   const bucket = client.storage.from(PHOTO_BUCKET);
   const id = randomUUID();
   const paths = photos.map((photo, index) => photos.length === 1
@@ -208,7 +274,7 @@ export async function createListing(form: FormData): Promise<string> {
 
   if (insertError) {
     // PostgreSQL errors confirm rollback. A network error may hide a successful insert.
-    if (/^[A-Z0-9]{5}$/.test(insertError.code)) {
+    if (/^[A-Z0-9]{5}$/.test(insertError.code) || insertError.code === "PGRST204") {
       await removeUnused(paths);
     }
     throw new Error("Could not save listing.");
@@ -244,6 +310,7 @@ export async function sendListingMessage(id: string, body: unknown): Promise<Sav
   };
 
   const { error } = await supabase().from("messages").insert(row);
+  if (error?.code === "P0002") throw new MarketInputError("Listing not found.", 404);
   if (error) throw new Error("Could not save message.");
   return { ...row, listingTitle: listing.title };
 }
